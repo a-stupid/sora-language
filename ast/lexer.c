@@ -222,49 +222,230 @@ static SoraToken read_string(SoraLexer *lex, SoraLoc start, int quote) {
   return tok;
 }
 
+static int digit_value(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
+}
+
 static SoraToken read_number(SoraLexer *lex, SoraLoc start) {
   size_t begin = lex->pos;
   SoraToken tok;
-  char tmp[128];
-  size_t n;
-  char *endptr = NULL;
+  char clean[128];
+  size_t clen = 0;
   bool is_int = true;
   memset(&tok, 0, sizeof(tok));
 
-  if (peek(lex) == '0' && (peek_at(lex, 1) == 'x' || peek_at(lex, 1) == 'X')) {
-    advance(lex);
-    advance(lex);
-    while (isxdigit(peek(lex))) advance(lex);
+  if (peek(lex) == '0' &&
+      (peek_at(lex, 1) == 'b' || peek_at(lex, 1) == 'B' ||
+       peek_at(lex, 1) == 'o' || peek_at(lex, 1) == 'O')) {
+    int base = (peek_at(lex, 1) == 'b' || peek_at(lex, 1) == 'B') ? 2 : 8;
+    double val = 0.0;
+    size_t digits = 0;
+    bool prev_underscore = false;
+
+    advance(lex); /* '0' */
+    advance(lex); /* 'b'/'B'/'o'/'O' */
+
+    while (isalnum(peek(lex)) || peek(lex) == '_') {
+      int c = advance(lex);
+      if (c == '_') {
+        if (prev_underscore) {
+          return make_error(lex, start, "malformed number");
+        }
+        prev_underscore = true;
+      } else {
+        int d = digit_value(c);
+        if (d < 0 || d >= base) {
+          return make_error(lex, start, "malformed number");
+        }
+        val = val * (double)base + (double)d;
+        digits++;
+        prev_underscore = false;
+      }
+    }
+    if (digits == 0 || prev_underscore ||
+        (peek(lex) == '.' && peek_at(lex, 1) != '.')) {
+      return make_error(lex, start, "malformed number");
+    }
+    tok.number_val = val;
+  } else if (peek(lex) == '0' && (peek_at(lex, 1) == 'x' || peek_at(lex, 1) == 'X')) {
+    double val = 0.0;
+    size_t int_digits = 0;
+    size_t frac_digits = 0;
+    bool has_dot = false;
+    bool has_exp = false;
+    bool prev_underscore = false;
+
+    clean[clen++] = (char)advance(lex); /* '0' */
+    clean[clen++] = (char)advance(lex); /* 'x'/'X' */
+
+    while (isxdigit(peek(lex)) || peek(lex) == '_') {
+      int c = advance(lex);
+      if (c == '_') {
+        if (prev_underscore) return make_error(lex, start, "malformed number");
+        prev_underscore = true;
+      } else {
+        int d = digit_value(c);
+        val = val * 16.0 + (double)d;
+        int_digits++;
+        prev_underscore = false;
+        if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+        clean[clen++] = (char)c;
+      }
+    }
+    if (prev_underscore) return make_error(lex, start, "malformed number");
+
+    if (peek(lex) == '.' && peek_at(lex, 1) != '.') {
+      has_dot = true;
+      is_int = false;
+      if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+      clean[clen++] = (char)advance(lex);
+      if (peek(lex) == '_') return make_error(lex, start, "malformed number");
+      while (isxdigit(peek(lex)) || peek(lex) == '_') {
+        int c = advance(lex);
+        if (c == '_') {
+          if (prev_underscore) return make_error(lex, start, "malformed number");
+          prev_underscore = true;
+        } else {
+          frac_digits++;
+          prev_underscore = false;
+          if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+          clean[clen++] = (char)c;
+        }
+      }
+      if (prev_underscore) return make_error(lex, start, "malformed number");
+    }
+
+    if (peek(lex) == 'p' || peek(lex) == 'P') {
+      size_t exp_digits = 0;
+      has_exp = true;
+      is_int = false;
+      if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+      clean[clen++] = (char)advance(lex);
+      if (peek(lex) == '+' || peek(lex) == '-') {
+        if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+        clean[clen++] = (char)advance(lex);
+      }
+      if (peek(lex) == '_') return make_error(lex, start, "malformed number");
+      while (isdigit(peek(lex)) || peek(lex) == '_') {
+        int c = advance(lex);
+        if (c == '_') {
+          if (prev_underscore) return make_error(lex, start, "malformed number");
+          prev_underscore = true;
+        } else {
+          exp_digits++;
+          prev_underscore = false;
+          if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+          clean[clen++] = (char)c;
+        }
+      }
+      if (exp_digits == 0 || prev_underscore) {
+        return make_error(lex, start, "malformed number");
+      }
+    }
+
+    if ((int_digits + frac_digits) == 0 || isalnum(peek(lex)) || peek(lex) == '_') {
+      return make_error(lex, start, "malformed number");
+    }
+
+    if (!has_dot && !has_exp) {
+      tok.number_val = val;
+    } else {
+      char *endptr = NULL;
+      clean[clen] = '\0';
+      tok.number_val = strtod(clean, &endptr);
+      if (endptr == NULL || *endptr != '\0') {
+        return make_error(lex, start, "malformed number");
+      }
+    }
   } else {
-    while (isdigit(peek(lex))) advance(lex);
+    /* Decimal integer or floating-point literal (with optional '_' separators) */
+    size_t int_digits = 0;
+    size_t frac_digits = 0;
+    bool prev_underscore = false;
+    char *endptr = NULL;
+
+    while (isdigit(peek(lex)) || peek(lex) == '_') {
+      int c = advance(lex);
+      if (c == '_') {
+        if (int_digits == 0 || prev_underscore) {
+          return make_error(lex, start, "malformed number");
+        }
+        prev_underscore = true;
+      } else {
+        int_digits++;
+        prev_underscore = false;
+        if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+        clean[clen++] = (char)c;
+      }
+    }
+    if (prev_underscore) return make_error(lex, start, "malformed number");
+
     if (peek(lex) == '.' && peek_at(lex, 1) != '.') {
       is_int = false;
-      advance(lex);
-      while (isdigit(peek(lex))) advance(lex);
+      if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+      clean[clen++] = (char)advance(lex);
+      if (peek(lex) == '_') return make_error(lex, start, "malformed number");
+      while (isdigit(peek(lex)) || peek(lex) == '_') {
+        int c = advance(lex);
+        if (c == '_') {
+          if (prev_underscore) return make_error(lex, start, "malformed number");
+          prev_underscore = true;
+        } else {
+          frac_digits++;
+          prev_underscore = false;
+          if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+          clean[clen++] = (char)c;
+        }
+      }
+      if (prev_underscore) return make_error(lex, start, "malformed number");
     }
+
     if (peek(lex) == 'e' || peek(lex) == 'E') {
+      size_t exp_digits = 0;
       is_int = false;
-      advance(lex);
-      if (peek(lex) == '+' || peek(lex) == '-') advance(lex);
-      while (isdigit(peek(lex))) advance(lex);
+      if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+      clean[clen++] = (char)advance(lex);
+      if (peek(lex) == '+' || peek(lex) == '-') {
+        if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+        clean[clen++] = (char)advance(lex);
+      }
+      if (peek(lex) == '_') return make_error(lex, start, "malformed number");
+      while (isdigit(peek(lex)) || peek(lex) == '_') {
+        int c = advance(lex);
+        if (c == '_') {
+          if (prev_underscore) return make_error(lex, start, "malformed number");
+          prev_underscore = true;
+        } else {
+          exp_digits++;
+          prev_underscore = false;
+          if (clen + 1 >= sizeof(clean)) return make_error(lex, start, "malformed number");
+          clean[clen++] = (char)c;
+        }
+      }
+      if (exp_digits == 0 || prev_underscore) {
+        return make_error(lex, start, "malformed number");
+      }
+    }
+
+    if ((int_digits + frac_digits) == 0 || isalnum(peek(lex)) || peek(lex) == '_') {
+      return make_error(lex, start, "malformed number");
+    }
+    clean[clen] = '\0';
+    tok.number_val = strtod(clean, &endptr);
+    if (endptr == NULL || *endptr != '\0') {
+      return make_error(lex, start, "malformed number");
     }
   }
-  n = lex->pos - begin;
-  if (n >= sizeof(tmp)) {
-    return make_error(lex, start, "malformed number");
-  }
-  memcpy(tmp, lex->src + begin, n);
-  tmp[n] = '\0';
-  tok.number_val = strtod(tmp, &endptr);
-  if (endptr == NULL || *endptr != '\0') {
-    return make_error(lex, start, "malformed number");
-  }
+
   tok.kind = SORA_TOK_NUMBER;
   tok.number_is_int = is_int;
   tok.span.start = start;
   tok.span.end = current_loc(lex);
   tok.lexeme.data = lex->src + begin;
-  tok.lexeme.len = n;
+  tok.lexeme.len = lex->pos - begin;
   return tok;
 }
 

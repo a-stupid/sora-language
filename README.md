@@ -16,13 +16,14 @@ cli/        Interpreter/REPL (bin/sora) and compiler/checker/disassembler/AST to
 docs/       Language reference & Sora vs Lua 5.1.5 diff (docs/lua51_diff.md)
 tests/      Split test files by feature (ast_test.c, bitwise.sora, blocks.sora, compound.sora,
             const.sora, enum.sora, functions.sora, keywords.sora, loops.sora, match.sora,
-            modules.sora, types.sora, vm_gc.sora)
+            modules.sora, numbers.sora, types.sora, vm_gc.sora)
 ```
 
 ## Language Features
 
 - **Brace-delimited blocks (`{ ... }`)**: replaced `then ... end`, `do ... end`, `elseif`, `repeat ... until`, and `function ... end`.
 - **Removed Lua keywords**: `then`, `do`, `end`, `elseif`, `repeat`, `until` are now regular identifiers.
+- **Number literals**: binary (`0b1010`), octal (`0o755`), decimal (`1_000_000`), hexadecimal (`0xDEAD_BEEF`, hex floats `0x1.8p2`), and `_` digit separators.
 - **Go-style gradual type system** (erased at compile time, `any` fallback):
   - Variable & constant annotations: `const data string = "Unknown"`, `local count i32 = 0`
   - Function signatures: `function test(value f64) f64 { return value }`

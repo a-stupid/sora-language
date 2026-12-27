@@ -232,6 +232,7 @@ static void test_parse_all_sora_tests(void) {
     "tests/loops.sora",
     "tests/match.sora",
     "tests/modules.sora",
+    "tests/numbers.sora",
     "tests/types.sora",
     "tests/vm_gc.sora",
     "tests/modules/counter.sora"

@@ -1,0 +1,122 @@
+-- Tests: number literals in binary (0b), octal (0o), decimal, hexadecimal (0x + hex float),
+-- underscore digit separators, and tonumber() base conversions.
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected syntax error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+-- 1. Binary literals (base 2: 0b / 0B)
+{
+    const a i32 = 0b0
+    const b i32 = 0b1
+    const c i32 = 0b1010
+    const d i32 = 0B1111_0000
+    const e i64 = 0b_0001_0000_0000
+    assert(a == 0)
+    assert(b == 1)
+    assert(c == 10)
+    assert(d == 240)
+    assert(e == 256)
+    assert((0b1100 & 0b1010) == 0b1000)
+    assert((0b1100 | 0b0011) == 0b1111)
+    assert((0b1010 ^ 0b1100) == 0b0110)
+}
+
+-- 2. Octal literals (base 8: 0o / 0O)
+{
+    const a i32 = 0o0
+    const b i32 = 0o755
+    const c i32 = 0O644
+    const d i32 = 0o1_000
+    const e i32 = 0o_77
+    assert(a == 0)
+    assert(b == 493)
+    assert(c == 420)
+    assert(d == 512)
+    assert(e == 63)
+}
+
+-- 3. Hexadecimal literals (base 16: 0x / 0X + hex floats)
+{
+    const a i32 = 0x0
+    const b i32 = 0xFF
+    const c i64 = 0XDEAD_BEEF
+    const d i32 = 0x_10_00
+    const hf1 f64 = 0x1.8p2    -- 1.5 * 4 = 6.0
+    const hf2 f64 = 0x1p-1     -- 0.5
+    const hf3 f64 = 0xA.8p+1   -- 10.5 * 2 = 21.0
+    assert(a == 0)
+    assert(b == 255)
+    assert(c == 3735928559)
+    assert(d == 4096)
+    assert(hf1 == 6.0)
+    assert(hf2 == 0.5)
+    assert(hf3 == 21.0)
+}
+
+-- 4. Decimal literals & underscore digit separators
+{
+    const million i32 = 1_000_000
+    const pi f64 = 3.141_592_6
+    const sci f64 = 1_000e-2
+    const half f64 = .5
+    assert(million == 1000000)
+    assert(pi > 3.141592 and pi < 3.141593)
+    assert(sci == 10.0)
+    assert(half == 0.5)
+    -- Concatenation right after integer literal must still work
+    assert((1..2) == "12")
+}
+
+-- 5. Bitflag enum using binary & hex literals
+{
+    enum Mode {
+        None  = 0b0000,
+        Read  = 0b0001,
+        Write = 0b0010,
+        Exec  = 0b0100,
+        RWX   = 0o7,
+    }
+    assert((Mode.Read | Mode.Write | Mode.Exec) == Mode.RWX)
+}
+
+-- 6. Runtime tonumber() with 0b / 0o / 0x and explicit bases (2..36)
+{
+    assert(tonumber("0b1010") == 10)
+    assert(tonumber("-0b1010") == -10)
+    assert(tonumber("0B1111_0000") == 240)
+    assert(tonumber("0o755") == 493)
+    assert(tonumber("-0o10") == -8)
+    assert(tonumber("0xFF") == 255)
+    assert(tonumber("0xDEAD_BEEF") == 3735928559)
+    assert(tonumber("1010", 2) == 10)
+    assert(tonumber("755", 8) == 493)
+    assert(tonumber("FF", 16) == 255)
+    assert(tonumber("ZZ", 36) == 1295)
+    assert(tonumber("0b102") == nil)
+    assert(tonumber("0o78") == nil)
+}
+
+-- 7. Type checker distinguishes hex float (f64) vs base-2/8/16 integers (int)
+assert_syntax_error([[const x i32 = 0x1.8p2]], "hex float assigned to i32")
+
+-- 8. Malformed number literals rejected at lex time
+assert_syntax_error([[local x = 0b]], "empty binary")
+assert_syntax_error([[local x = 0b_]], "underscore-only binary")
+assert_syntax_error([[local x = 0b102]], "invalid binary digit 2")
+assert_syntax_error([[local x = 0b10_]], "trailing underscore binary")
+assert_syntax_error([[local x = 0b1__0]], "double underscore binary")
+assert_syntax_error([[local x = 0o]], "empty octal")
+assert_syntax_error([[local x = 0o78]], "invalid octal digit 8")
+assert_syntax_error([[local x = 0o7_]], "trailing underscore octal")
+assert_syntax_error([[local x = 0x]], "empty hex")
+assert_syntax_error([[local x = 0x1G]], "invalid hex digit G")
+assert_syntax_error([[local x = 0xFF_]], "trailing underscore hex")
+assert_syntax_error([[local x = 1_000_]], "trailing underscore decimal")
+assert_syntax_error([[local x = 1_.5]], "underscore before decimal dot")
+assert_syntax_error([[local x = 1._5]], "underscore after decimal dot")
+assert_syntax_error([[local x = 123abc]], "trailing letters after number")
+
+print("[PASS] numbers.sora")

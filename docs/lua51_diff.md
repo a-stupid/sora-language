@@ -30,6 +30,7 @@ This document lists clearly:
 | **Bitwise operators** | `&` (AND), `\|` (OR), `^` (XOR), `~` (unary NOT), `<<` (SHL), `>>` (SHR) with compile-time constant folding. |
 | **Bitwise VM opcodes & metamethods** | Opcodes `OP_BAND`, `OP_BOR`, `OP_BXOR`, `OP_SHL`, `OP_SHR`, `OP_BNOT`; metamethods `__band`, `__bor`, `__bxor`, `__shl`, `__shr`, `__bnot`. |
 | **Compound assignment** | `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`, `..=`. Evaluates LHS object/index strictly once; rejects `const` targets at compile time. |
+| **Number bases & separators** | Binary `0b`/`0B` (`0b1111_0000`), octal `0o`/`0O` (`0o755`), hexadecimal `0x`/`0X` (`0xDEAD_BEEF`, plus hex floats `0x1.8p2`), decimal with `_` digit separators (`1_000_000`), and `tonumber("0b...")` / `tonumber("0o...")`. |
 | **In-place metamethods (`__i*`)** | Single VM opcode `OP_COMPOUND` dispatches `__iadd`, `__isub`, `__imul`, `__idiv`, `__imod`, `__ipow`, `__iband`, `__ibor`, `__ibxor`, `__ishl`, `__ishr`, `__iconcat` on LHS before falling back to binary metamethods (`__add`..`__concat`). Supports both void in-place mutation (preserving `self` if `nil` is returned) and replacement return values. |
 | **Readonly table freeze** | `OP_FREEZE` sets `Table.readonly = 1`, rejecting runtime mutations (`attempt to modify readonly table`). |
 

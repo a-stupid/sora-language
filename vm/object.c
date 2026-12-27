@@ -87,8 +87,56 @@ int luaO_rawequalObj (const TValue *t1, const TValue *t2) {
 }
 
 
+static int parse_prefixed_base (const char *s, int base, lua_Number *result) {
+  int neg = 0;
+  double val = 0.0;
+  size_t digits = 0;
+  int prev_us = 0;
+  while (isspace(cast(unsigned char, *s))) s++;
+  if (*s == '-') { neg = 1; s++; }
+  else if (*s == '+') { s++; }
+  if (s[0] != '0') return 0;
+  s += 2; /* skip prefix (0b / 0o / 0x) */
+  while (*s != '\0' && !isspace(cast(unsigned char, *s))) {
+    int c = cast(unsigned char, *s++);
+    int d;
+    if (c == '_') {
+      if (prev_us) return 0;
+      prev_us = 1;
+      continue;
+    }
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+    else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+    else return 0;
+    if (d >= base) return 0;
+    val = val * (double)base + (double)d;
+    digits++;
+    prev_us = 0;
+  }
+  if (digits == 0 || prev_us) return 0;
+  while (isspace(cast(unsigned char, *s))) s++;
+  if (*s != '\0') return 0;
+  *result = cast_num(neg ? -val : val);
+  return 1;
+}
+
+
 int luaO_str2d (const char *s, lua_Number *result) {
   char *endptr;
+  const char *p = s;
+  while (isspace(cast(unsigned char, *p))) p++;
+  if (*p == '+' || *p == '-') p++;
+  if (p[0] == '0') {
+    if (p[1] == 'b' || p[1] == 'B')
+      return parse_prefixed_base(s, 2, result);
+    if (p[1] == 'o' || p[1] == 'O')
+      return parse_prefixed_base(s, 8, result);
+    if ((p[1] == 'x' || p[1] == 'X') && strchr(p + 2, '_') != NULL &&
+        strchr(p + 2, '.') == NULL && strchr(p + 2, 'p') == NULL &&
+        strchr(p + 2, 'P') == NULL)
+      return parse_prefixed_base(s, 16, result);
+  }
   *result = lua_str2number(s, &endptr);
   if (endptr == s) return 0;  /* conversion failed */
   if (*endptr == 'x' || *endptr == 'X')  /* maybe an hexadecimal constant? */
