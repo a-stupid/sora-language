@@ -228,6 +228,7 @@ static SoraToken read_number(SoraLexer *lex, SoraLoc start) {
   char tmp[128];
   size_t n;
   char *endptr = NULL;
+  bool is_int = true;
   memset(&tok, 0, sizeof(tok));
 
   if (peek(lex) == '0' && (peek_at(lex, 1) == 'x' || peek_at(lex, 1) == 'X')) {
@@ -237,10 +238,12 @@ static SoraToken read_number(SoraLexer *lex, SoraLoc start) {
   } else {
     while (isdigit(peek(lex))) advance(lex);
     if (peek(lex) == '.' && peek_at(lex, 1) != '.') {
+      is_int = false;
       advance(lex);
       while (isdigit(peek(lex))) advance(lex);
     }
     if (peek(lex) == 'e' || peek(lex) == 'E') {
+      is_int = false;
       advance(lex);
       if (peek(lex) == '+' || peek(lex) == '-') advance(lex);
       while (isdigit(peek(lex))) advance(lex);
@@ -257,6 +260,7 @@ static SoraToken read_number(SoraLexer *lex, SoraLoc start) {
     return make_error(lex, start, "malformed number");
   }
   tok.kind = SORA_TOK_NUMBER;
+  tok.number_is_int = is_int;
   tok.span.start = start;
   tok.span.end = current_loc(lex);
   tok.lexeme.data = lex->src + begin;
@@ -353,18 +357,48 @@ SoraToken sora_lexer_next(SoraLexer *lex) {
       case ':': tok.kind = SORA_TOK_COLON; break;
       case ',': tok.kind = SORA_TOK_COMMA; break;
       case ';': tok.kind = SORA_TOK_SEMI; break;
-      case '+': tok.kind = SORA_TOK_PLUS; break;
-      case '-': tok.kind = SORA_TOK_MINUS; break;
-      case '/': tok.kind = SORA_TOK_SLASH; break;
-      case '%': tok.kind = SORA_TOK_PERCENT; break;
-      case '^': tok.kind = SORA_TOK_CARET; break;
-      case '&': tok.kind = SORA_TOK_AMP; break;
-      case '|': tok.kind = SORA_TOK_PIPE; break;
+      case '+':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_PLUS_EQ; }
+        else tok.kind = SORA_TOK_PLUS;
+        break;
+      case '-':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_MINUS_EQ; }
+        else tok.kind = SORA_TOK_MINUS;
+        break;
+      case '/':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_SLASH_EQ; }
+        else tok.kind = SORA_TOK_SLASH;
+        break;
+      case '%':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_PERCENT_EQ; }
+        else tok.kind = SORA_TOK_PERCENT;
+        break;
+      case '^':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_CARET_EQ; }
+        else tok.kind = SORA_TOK_CARET;
+        break;
+      case '&':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_AMP_EQ; }
+        else tok.kind = SORA_TOK_AMP;
+        break;
+      case '|':
+        if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_PIPE_EQ; }
+        else tok.kind = SORA_TOK_PIPE;
+        break;
       case '~': tok.kind = SORA_TOK_TILDE; break;
       case '#': tok.kind = SORA_TOK_HASH; break;
+      case '?': tok.kind = SORA_TOK_QUESTION; break;
       case '*':
-        if (peek(lex) == '*') { advance(lex); tok.kind = SORA_TOK_POW; }
-        else tok.kind = SORA_TOK_STAR;
+        if (peek(lex) == '*') {
+          advance(lex);
+          if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_POW_EQ; }
+          else tok.kind = SORA_TOK_POW;
+        } else if (peek(lex) == '=') {
+          advance(lex);
+          tok.kind = SORA_TOK_STAR_EQ;
+        } else {
+          tok.kind = SORA_TOK_STAR;
+        }
         break;
       case '=':
         if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_EQ; }
@@ -377,18 +411,27 @@ SoraToken sora_lexer_next(SoraLexer *lex) {
         break;
       case '<':
         if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_LE; }
-        else if (peek(lex) == '<') { advance(lex); tok.kind = SORA_TOK_SHL; }
+        else if (peek(lex) == '<') {
+          advance(lex);
+          if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_SHL_EQ; }
+          else tok.kind = SORA_TOK_SHL;
+        }
         else tok.kind = SORA_TOK_LT;
         break;
       case '>':
         if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_GE; }
-        else if (peek(lex) == '>') { advance(lex); tok.kind = SORA_TOK_SHR; }
+        else if (peek(lex) == '>') {
+          advance(lex);
+          if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_SHR_EQ; }
+          else tok.kind = SORA_TOK_SHR;
+        }
         else tok.kind = SORA_TOK_GT;
         break;
       case '.':
         if (peek(lex) == '.') {
           advance(lex);
           if (peek(lex) == '.') { advance(lex); tok.kind = SORA_TOK_DOTS; }
+          else if (peek(lex) == '=') { advance(lex); tok.kind = SORA_TOK_CONCAT_EQ; }
           else tok.kind = SORA_TOK_CONCAT;
         } else {
           tok.kind = SORA_TOK_DOT;
@@ -439,6 +482,18 @@ const char *sora_token_kind_name(SoraTokenKind kind) {
     case SORA_TOK_SHL:       return "<<";
     case SORA_TOK_SHR:       return ">>";
     case SORA_TOK_FAT_ARROW: return "=>";
+    case SORA_TOK_PLUS_EQ:   return "+=";
+    case SORA_TOK_MINUS_EQ:  return "-=";
+    case SORA_TOK_STAR_EQ:   return "*=";
+    case SORA_TOK_SLASH_EQ:  return "/=";
+    case SORA_TOK_PERCENT_EQ:return "%=";
+    case SORA_TOK_POW_EQ:    return "**=";
+    case SORA_TOK_AMP_EQ:    return "&=";
+    case SORA_TOK_PIPE_EQ:   return "|=";
+    case SORA_TOK_CARET_EQ:  return "^=";
+    case SORA_TOK_SHL_EQ:    return "<<=";
+    case SORA_TOK_SHR_EQ:    return ">>=";
+    case SORA_TOK_CONCAT_EQ: return "..=";
     case SORA_TOK_LPAREN:    return "(";
     case SORA_TOK_RPAREN:    return ")";
     case SORA_TOK_LBRACE:    return "{";
@@ -462,6 +517,7 @@ const char *sora_token_kind_name(SoraTokenKind kind) {
     case SORA_TOK_HASH:      return "#";
     case SORA_TOK_LT:        return "<";
     case SORA_TOK_GT:        return ">";
+    case SORA_TOK_QUESTION:  return "?";
   }
   return "?";
 }

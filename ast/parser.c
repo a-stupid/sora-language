@@ -138,10 +138,19 @@ static SoraStr *strvec_commit(Parser *p, StrVec *v) {
 }
 
 /* Forward declarations */
+static SoraAstType *parse_type(Parser *p);
 static SoraAstExpr *parse_expr(Parser *p);
 static SoraAstBlock *parse_brace_block(Parser *p);
 static SoraAstBlock *parse_chunk(Parser *p, SoraLoc start);
 static SoraAstStmt *parse_stmt(Parser *p, bool *is_last);
+
+static SoraAstType *alloc_type(Parser *p, SoraAstTypeKind kind, SoraLoc start) {
+  SoraAstType *t = (SoraAstType *)sora_arena_alloc(p->arena, sizeof(SoraAstType));
+  t->kind = kind;
+  t->span.start = start;
+  t->span.end = p->cur.span.end;
+  return t;
+}
 
 static SoraAstExpr *alloc_expr(Parser *p, SoraAstExprKind kind, SoraLoc start) {
   SoraAstExpr *e = (SoraAstExpr *)sora_arena_alloc(p->arena, sizeof(SoraAstExpr));
@@ -159,6 +168,98 @@ static SoraAstStmt *alloc_stmt(Parser *p, SoraAstStmtKind kind, SoraLoc start) {
   return s;
 }
 
+static bool can_start_type(SoraTokenKind kind) {
+  return kind == SORA_TOK_IDENT ||
+         kind == SORA_TOK_NIL ||
+         kind == SORA_TOK_LBRACKET ||
+         kind == SORA_TOK_FUNCTION;
+}
+
+static SoraAstType *parse_type(Parser *p) {
+  SoraLoc start = p->cur.span.start;
+  SoraAstType *t = NULL;
+
+  if (++p->depth > SORA_AST_MAX_DEPTH) {
+    set_error(p, start, "type nesting depth limit exceeded");
+    return NULL;
+  }
+
+  if (p->cur.kind == SORA_TOK_IDENT) {
+    t = alloc_type(p, SORA_TYPE_NAMED, start);
+    t->as.name = p->cur.lexeme;
+    t->span = p->cur.span;
+    advance_tok(p);
+  } else if (p->cur.kind == SORA_TOK_NIL) {
+    t = alloc_type(p, SORA_TYPE_NIL, start);
+    t->span = p->cur.span;
+    advance_tok(p);
+  } else if (match_tok(p, SORA_TOK_LBRACKET)) {
+    expect_tok(p, SORA_TOK_RBRACKET);
+    if (!p->err.has_error) {
+      SoraAstType *elem = parse_type(p);
+      t = alloc_type(p, SORA_TYPE_ARRAY, start);
+      t->as.elem = elem;
+      t->span.end = elem ? elem->span.end : p->cur.span.end;
+    }
+  } else if (match_tok(p, SORA_TOK_FUNCTION)) {
+    TempVec ptypes = { NULL, 0, 0 };
+    bool is_vararg = false;
+    int rparen_line = start.line;
+    SoraAstType *ret = NULL;
+    expect_tok(p, SORA_TOK_LPAREN);
+    if (!p->err.has_error && p->cur.kind != SORA_TOK_RPAREN) {
+      do {
+        if (match_tok(p, SORA_TOK_DOTS)) {
+          is_vararg = true;
+          break;
+        }
+        /* Support both `function(f64, string)` and `function(x f64, y string)` */
+        if (p->cur.kind == SORA_TOK_IDENT && can_start_type(peek_next(p).kind)) {
+          advance_tok(p); /* skip optional parameter name */
+        }
+        {
+          SoraAstType *pt = parse_type(p);
+          if (p->err.has_error) break;
+          vec_push(&ptypes, pt);
+        }
+      } while (!p->err.has_error && match_tok(p, SORA_TOK_COMMA));
+    }
+    if (p->cur.kind == SORA_TOK_RPAREN) {
+      rparen_line = p->cur.span.end.line;
+    }
+    expect_tok(p, SORA_TOK_RPAREN);
+    if (!p->err.has_error &&
+        p->cur.span.start.line == rparen_line &&
+        can_start_type(p->cur.kind)) {
+      ret = parse_type(p);
+    }
+    t = alloc_type(p, SORA_TYPE_FUNC, start);
+    t->as.func.param_count = ptypes.count;
+    t->as.func.param_types = (SoraAstType **)vec_commit_ptrs(p, &ptypes);
+    t->as.func.is_vararg = is_vararg;
+    t->as.func.return_type = ret;
+    t->span.end = ret ? ret->span.end : p->cur.span.end;
+  } else {
+    set_error(p, start, "type name expected near '%s'",
+              sora_token_kind_name(p->cur.kind));
+  }
+
+  /* Optional postfix '?' for nullable type T? */
+  if (!p->err.has_error && t != NULL && p->cur.kind == SORA_TOK_QUESTION) {
+    SoraLoc qend = p->cur.span.end;
+    advance_tok(p);
+    if (t->kind != SORA_TYPE_OPTIONAL) {
+      SoraAstType *opt = alloc_type(p, SORA_TYPE_OPTIONAL, start);
+      opt->as.elem = t;
+      opt->span.end = qend;
+      t = opt;
+    }
+  }
+
+  p->depth--;
+  return t;
+}
+
 static void parse_expr_list(Parser *p, SoraAstExpr ***out_items, size_t *out_count) {
   TempVec vec = { NULL, 0, 0 };
   do {
@@ -173,6 +274,7 @@ static void parse_expr_list(Parser *p, SoraAstExpr ***out_items, size_t *out_cou
 static SoraAstFuncBody parse_func_body(Parser *p) {
   SoraAstFuncBody fb;
   StrVec params = { NULL, 0, 0 };
+  TempVec param_types = { NULL, 0, 0 };
   int saved_loop_depth = p->loop_depth;
   int saved_block_depth = p->block_depth;
   memset(&fb, 0, sizeof(fb));
@@ -181,7 +283,14 @@ static SoraAstFuncBody parse_func_body(Parser *p) {
   if (p->cur.kind != SORA_TOK_RPAREN) {
     do {
       if (p->cur.kind == SORA_TOK_IDENT) {
+        SoraAstType *ptype = NULL;
         strvec_push(&params, expect_ident(p));
+        if (!p->err.has_error &&
+            p->cur.kind != SORA_TOK_COMMA &&
+            p->cur.kind != SORA_TOK_RPAREN) {
+          ptype = parse_type(p);
+        }
+        vec_push(&param_types, ptype);
       } else if (match_tok(p, SORA_TOK_DOTS)) {
         fb.is_vararg = true;
         break;
@@ -195,6 +304,11 @@ static SoraAstFuncBody parse_func_body(Parser *p) {
 
   fb.param_count = params.count;
   fb.params = strvec_commit(p, &params);
+  fb.param_types = (SoraAstType **)vec_commit_ptrs(p, &param_types);
+
+  if (!p->err.has_error && p->cur.kind != SORA_TOK_LBRACE) {
+    fb.return_type = parse_type(p);
+  }
 
   p->func_depth++;
   p->loop_depth = 0;
@@ -420,6 +534,7 @@ static SoraAstExpr *parse_simple_expr(Parser *p) {
     case SORA_TOK_NUMBER: {
       SoraAstExpr *e = alloc_expr(p, SORA_EXPR_NUMBER, start);
       e->as.number_val = p->cur.number_val;
+      e->number_is_int = p->cur.number_is_int;
       advance_tok(p);
       return e;
     }
@@ -650,14 +765,25 @@ static SoraAstStmt *parse_local_func(Parser *p, SoraLoc start, bool is_const, bo
 
 static SoraAstStmt *parse_var_decl(Parser *p, SoraLoc start, bool is_const, bool is_public) {
   StrVec names = { NULL, 0, 0 };
+  TempVec types = { NULL, 0, 0 };
   SoraAstStmt *stmt = alloc_stmt(p, SORA_STMT_VAR_DECL, start);
   stmt->as.var_decl.is_const = is_const;
   stmt->as.var_decl.is_public = is_public;
   do {
-    strvec_push(&names, expect_ident(p));
+    int name_end_line = p->cur.span.end.line;
+    SoraStr name = expect_ident(p);
+    SoraAstType *vtype = NULL;
+    strvec_push(&names, name);
+    if (!p->err.has_error &&
+        p->cur.span.start.line == name_end_line &&
+        can_start_type(p->cur.kind)) {
+      vtype = parse_type(p);
+    }
+    vec_push(&types, vtype);
   } while (!p->err.has_error && match_tok(p, SORA_TOK_COMMA));
   stmt->as.var_decl.name_count = names.count;
   stmt->as.var_decl.names = strvec_commit(p, &names);
+  stmt->as.var_decl.types = (SoraAstType **)vec_commit_ptrs(p, &types);
   if (is_const) {
     if (expect_tok(p, SORA_TOK_ASSIGN)) {
       parse_expr_list(p, &stmt->as.var_decl.values, &stmt->as.var_decl.value_count);
@@ -841,14 +967,49 @@ static SoraAstStmt *parse_return_stmt(Parser *p) {
   return stmt;
 }
 
+static bool get_compound_op(SoraTokenKind k, SoraCompoundOp *out) {
+  switch (k) {
+    case SORA_TOK_PLUS_EQ:    *out = SORA_COMP_ADD;    return true;
+    case SORA_TOK_MINUS_EQ:   *out = SORA_COMP_SUB;    return true;
+    case SORA_TOK_STAR_EQ:    *out = SORA_COMP_MUL;    return true;
+    case SORA_TOK_SLASH_EQ:   *out = SORA_COMP_DIV;    return true;
+    case SORA_TOK_PERCENT_EQ: *out = SORA_COMP_MOD;    return true;
+    case SORA_TOK_POW_EQ:     *out = SORA_COMP_POW;    return true;
+    case SORA_TOK_AMP_EQ:     *out = SORA_COMP_BAND;   return true;
+    case SORA_TOK_PIPE_EQ:    *out = SORA_COMP_BOR;    return true;
+    case SORA_TOK_CARET_EQ:   *out = SORA_COMP_BXOR;   return true;
+    case SORA_TOK_SHL_EQ:     *out = SORA_COMP_SHL;    return true;
+    case SORA_TOK_SHR_EQ:     *out = SORA_COMP_SHR;    return true;
+    case SORA_TOK_CONCAT_EQ:  *out = SORA_COMP_CONCAT; return true;
+    default: return false;
+  }
+}
+
 static SoraAstStmt *parse_expr_stmt(Parser *p) {
   SoraLoc start = p->cur.span.start;
   SoraAstExpr *first = parse_primary_expr(p);
+  SoraCompoundOp cop;
   if (p->err.has_error || first == NULL) return NULL;
 
   if (first->kind == SORA_EXPR_CALL || first->kind == SORA_EXPR_METHOD_CALL) {
     SoraAstStmt *stmt = alloc_stmt(p, SORA_STMT_CALL, start);
     stmt->as.call_stmt.expr = first;
+    return stmt;
+  }
+
+  /* Compound assignment statement: target <op>= value */
+  if (get_compound_op(p->cur.kind, &cop)) {
+    SoraAstStmt *stmt;
+    if (!is_lvalue(first)) {
+      set_error(p, first->span.start, "invalid compound assignment target");
+      return NULL;
+    }
+    advance_tok(p); /* skip compound operator */
+    stmt = alloc_stmt(p, SORA_STMT_COMPOUND_ASSIGN, start);
+    stmt->as.compound_assign.op = cop;
+    stmt->as.compound_assign.target = first;
+    stmt->as.compound_assign.value = parse_expr(p);
+    stmt->span.end = p->cur.span.end;
     return stmt;
   }
 

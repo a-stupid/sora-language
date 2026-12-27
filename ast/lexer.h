@@ -49,6 +49,18 @@ typedef enum SoraTokenKind {
   SORA_TOK_SHL,       /* << */
   SORA_TOK_SHR,       /* >> */
   SORA_TOK_FAT_ARROW, /* => */
+  SORA_TOK_PLUS_EQ,   /* += */
+  SORA_TOK_MINUS_EQ,  /* -= */
+  SORA_TOK_STAR_EQ,   /* *= */
+  SORA_TOK_SLASH_EQ,  /* /= */
+  SORA_TOK_PERCENT_EQ,/* %= */
+  SORA_TOK_POW_EQ,    /* **= */
+  SORA_TOK_AMP_EQ,    /* &= */
+  SORA_TOK_PIPE_EQ,   /* |= */
+  SORA_TOK_CARET_EQ,  /* ^= */
+  SORA_TOK_SHL_EQ,    /* <<= */
+  SORA_TOK_SHR_EQ,    /* >>= */
+  SORA_TOK_CONCAT_EQ, /* ..= */
 
   /* Single-char punctuation & operators */
   SORA_TOK_LPAREN,    /* ( */
@@ -73,7 +85,8 @@ typedef enum SoraTokenKind {
   SORA_TOK_TILDE,     /* ~ (bitwise NOT) */
   SORA_TOK_HASH,      /* # */
   SORA_TOK_LT,        /* < */
-  SORA_TOK_GT         /* > */
+  SORA_TOK_GT,        /* > */
+  SORA_TOK_QUESTION   /* ? */
 } SoraTokenKind;
 
 typedef struct SoraToken {
@@ -81,6 +94,7 @@ typedef struct SoraToken {
   SoraSpan span;
   SoraStr lexeme;     /* raw or decoded string/identifier text */
   double number_val;  /* for SORA_TOK_NUMBER */
+  bool number_is_int; /* true if number literal has no '.' or exponent */
 } SoraToken;
 
 typedef struct SoraLexer {

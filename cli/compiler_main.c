@@ -24,6 +24,7 @@
 #include "compiler/bytecode.h"
 
 #include "ast/parser.h"
+#include "analysis/typecheck.h"
 
 #define PROGNAME	"sorac"		/* default program name */
 #define	OUTPUT		PROGNAME ".out"	/* default output file */
@@ -32,6 +33,7 @@ static int listing=0;			/* list bytecodes? */
 static int dumping=1;			/* dump bytecodes? */
 static int stripping=0;			/* strip debug information? */
 static int dump_ast=0;			/* dump AST? */
+static int check_only=0;		/* type-check only? */
 static char Output[]={ OUTPUT };	/* default output file name */
 static const char* output=Output;	/* actual output file name */
 static const char* progname=PROGNAME;	/* actual program name */
@@ -59,6 +61,7 @@ static void usage(const char* message)
  "Available options are:\n"
  "  -        process stdin\n"
  "  -a       dump AST (same as --ast)\n"
+ "  -c       parse and type-check only (same as --check)\n"
  "  -l       list bytecode\n"
  "  -o name  output to file " LUA_QL("name") " (default is \"%s\")\n"
  "  -p       parse only\n"
@@ -93,6 +96,11 @@ static int doargs(int argc, char* argv[])
    dump_ast=1;
    dumping=0;
   }
+  else if (IS("-c") || IS("--check"))	/* type-check only */
+  {
+   check_only=1;
+   dumping=0;
+  }
   else if (IS("-l"))			/* list */
    ++listing;
   else if (IS("-o"))			/* output file */
@@ -110,7 +118,7 @@ static int doargs(int argc, char* argv[])
   else					/* unknown option */
    usage(argv[i]);
  }
- if (i==argc && (listing || !dumping) && !dump_ast)
+ if (i==argc && (listing || !dumping) && !dump_ast && !check_only)
  {
   dumping=0;
   argv[--i]=Output;
@@ -173,6 +181,44 @@ static void run_ast_dump(int argc, char** argv)
    exit(EXIT_FAILURE);
   }
   sora_ast_dump(&prog, stdout);
+  sora_ast_program_free(&prog);
+  free(src);
+ }
+}
+
+static void run_typecheck(int argc, char** argv)
+{
+ int i;
+ for (i=0; i<argc; i++)
+ {
+  FILE* fp = (strcmp(argv[i],"-")==0) ? stdin : fopen(argv[i],"rb");
+  const char* name = (strcmp(argv[i],"-")==0) ? "<stdin>" : argv[i];
+  size_t len = 0;
+  char* src;
+  SoraAstProgram prog;
+  SoraAstError err;
+  SoraTypeError tc_err;
+  if (fp==NULL)
+  {
+   fprintf(stderr,"%s: cannot open %s: %s\n",progname,argv[i],strerror(errno));
+   exit(EXIT_FAILURE);
+  }
+  src = read_all_stream(fp, &len);
+  if (fp != stdin) fclose(fp);
+  if (!sora_ast_parse(src, len, name, &prog, &err))
+  {
+   fprintf(stderr,"%s: %s:%d:%d: %s\n",progname,name,err.loc.line,err.loc.column,err.message);
+   sora_ast_program_free(&prog);
+   free(src);
+   exit(EXIT_FAILURE);
+  }
+  if (!sora_typecheck(&prog, &tc_err))
+  {
+   fprintf(stderr,"%s: %s:%d:%d: type error: %s\n",progname,name,tc_err.loc.line,tc_err.loc.column,tc_err.message);
+   sora_ast_program_free(&prog);
+   free(src);
+   exit(EXIT_FAILURE);
+  }
   sora_ast_program_free(&prog);
   free(src);
  }
@@ -257,6 +303,11 @@ int main(int argc, char* argv[])
  if (dump_ast)
  {
   run_ast_dump(argc,argv);
+  return EXIT_SUCCESS;
+ }
+ if (check_only)
+ {
+  run_typecheck(argc,argv);
   return EXIT_SUCCESS;
  }
  L=lua_open();

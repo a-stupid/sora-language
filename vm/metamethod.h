@@ -39,6 +39,18 @@ typedef enum {
   TM_LE,
   TM_CONCAT,
   TM_CALL,
+  TM_IADD,
+  TM_ISUB,
+  TM_IMUL,
+  TM_IDIV,
+  TM_IMOD,
+  TM_IPOW,
+  TM_IBAND,
+  TM_IBOR,
+  TM_IBXOR,
+  TM_ISHL,
+  TM_ISHR,
+  TM_ICONCAT,
   TM_N		/* number of elements in the enum */
 } TMS;
 

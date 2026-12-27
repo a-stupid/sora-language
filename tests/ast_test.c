@@ -142,10 +142,89 @@ static void test_enum_match_and_public(void) {
   puts("[PASS] ast_test: enum, match stmt/expr, and public declarations");
 }
 
+static void test_type_annotations(void) {
+  const char *src =
+      "function test(value f64) f64 {\n"
+      "  return value\n"
+      "}\n"
+      "const data string = \"Unknown\"\n"
+      "local maybe string?\n"
+      "local nums []i32 = { 1, 2, 3 }\n"
+      "local cb function(f64, string?) bool = function(a f64, b string?) bool { return true }\n";
+  SoraAstProgram prog;
+  SoraAstError err;
+  assert(sora_ast_parse(src, strlen(src), "type_annotations", &prog, &err));
+  assert(prog.body->count == 5);
+
+  /* function test(value f64) f64 */
+  {
+    SoraAstStmt *s = prog.body->stmts[0];
+    assert(s->kind == SORA_STMT_FUNC_DECL);
+    assert(s->as.func_decl.func.param_count == 1);
+    assert(s->as.func_decl.func.param_types[0]->kind == SORA_TYPE_NAMED);
+    assert(s->as.func_decl.func.return_type->kind == SORA_TYPE_NAMED);
+  }
+  /* const data string = "Unknown" */
+  {
+    SoraAstStmt *s = prog.body->stmts[1];
+    assert(s->kind == SORA_STMT_VAR_DECL);
+    assert(s->as.var_decl.types[0]->kind == SORA_TYPE_NAMED);
+  }
+  /* local maybe string? */
+  {
+    SoraAstStmt *s = prog.body->stmts[2];
+    assert(s->kind == SORA_STMT_VAR_DECL);
+    assert(s->as.var_decl.types[0]->kind == SORA_TYPE_OPTIONAL);
+    assert(s->as.var_decl.types[0]->as.elem->kind == SORA_TYPE_NAMED);
+  }
+  /* local nums []i32 = { 1, 2, 3 } */
+  {
+    SoraAstStmt *s = prog.body->stmts[3];
+    assert(s->kind == SORA_STMT_VAR_DECL);
+    assert(s->as.var_decl.types[0]->kind == SORA_TYPE_ARRAY);
+    assert(s->as.var_decl.types[0]->as.elem->kind == SORA_TYPE_NAMED);
+  }
+  /* local cb function(f64, string?) bool = ... */
+  {
+    SoraAstStmt *s = prog.body->stmts[4];
+    assert(s->kind == SORA_STMT_VAR_DECL);
+    assert(s->as.var_decl.types[0]->kind == SORA_TYPE_FUNC);
+    assert(s->as.var_decl.types[0]->as.func.param_count == 2);
+    assert(s->as.var_decl.types[0]->as.func.return_type->kind == SORA_TYPE_NAMED);
+  }
+
+  sora_ast_program_free(&prog);
+  puts("[PASS] ast_test: Go-style type annotations (named, T?, []T, function)");
+}
+
+static void test_compound_assign(void) {
+  const char *src =
+      "local x = 1\n"
+      "x += 2\n"
+      "x **= 3\n"
+      "x <<= 1\n"
+      "t.s ..= \"!\"\n";
+  SoraAstProgram prog;
+  SoraAstError err;
+  assert(sora_ast_parse(src, strlen(src), "compound_assign", &prog, &err));
+  assert(prog.body->count == 5);
+  assert(prog.body->stmts[1]->kind == SORA_STMT_COMPOUND_ASSIGN);
+  assert(prog.body->stmts[1]->as.compound_assign.op == SORA_COMP_ADD);
+  assert(prog.body->stmts[2]->kind == SORA_STMT_COMPOUND_ASSIGN);
+  assert(prog.body->stmts[2]->as.compound_assign.op == SORA_COMP_POW);
+  assert(prog.body->stmts[3]->kind == SORA_STMT_COMPOUND_ASSIGN);
+  assert(prog.body->stmts[3]->as.compound_assign.op == SORA_COMP_SHL);
+  assert(prog.body->stmts[4]->kind == SORA_STMT_COMPOUND_ASSIGN);
+  assert(prog.body->stmts[4]->as.compound_assign.op == SORA_COMP_CONCAT);
+  sora_ast_program_free(&prog);
+  puts("[PASS] ast_test: compound assignment operators");
+}
+
 static void test_parse_all_sora_tests(void) {
   const char *files[] = {
     "tests/blocks.sora",
     "tests/bitwise.sora",
+    "tests/compound.sora",
     "tests/const.sora",
     "tests/enum.sora",
     "tests/functions.sora",
@@ -153,6 +232,7 @@ static void test_parse_all_sora_tests(void) {
     "tests/loops.sora",
     "tests/match.sora",
     "tests/modules.sora",
+    "tests/types.sora",
     "tests/vm_gc.sora",
     "tests/modules/counter.sora"
   };
@@ -191,6 +271,8 @@ static void test_invalid_syntax(void) {
 int main(void) {
   test_precedence();
   test_enum_match_and_public();
+  test_type_annotations();
+  test_compound_assign();
   test_parse_all_sora_tests();
   test_invalid_syntax();
   return 0;

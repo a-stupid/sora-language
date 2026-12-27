@@ -46,9 +46,34 @@ SoraStr sora_arena_copy_str(SoraArena *arena, const char *s, size_t len);
 void sora_arena_free(SoraArena *arena);
 
 /* Forward declarations */
+typedef struct SoraAstType SoraAstType;
 typedef struct SoraAstExpr SoraAstExpr;
 typedef struct SoraAstStmt SoraAstStmt;
 typedef struct SoraAstBlock SoraAstBlock;
+
+/* Go-style gradual type annotation AST nodes */
+typedef enum SoraAstTypeKind {
+  SORA_TYPE_NAMED,     /* f64, i32, string, bool, any, void, table, EnumName */
+  SORA_TYPE_NIL,       /* nil */
+  SORA_TYPE_ARRAY,     /* []T */
+  SORA_TYPE_OPTIONAL,  /* T? */
+  SORA_TYPE_FUNC       /* function(T1, T2) R */
+} SoraAstTypeKind;
+
+struct SoraAstType {
+  SoraAstTypeKind kind;
+  SoraSpan span;
+  union {
+    SoraStr name;               /* SORA_TYPE_NAMED */
+    SoraAstType *elem;          /* SORA_TYPE_ARRAY, SORA_TYPE_OPTIONAL */
+    struct {
+      SoraAstType **param_types;
+      size_t param_count;
+      bool is_vararg;
+      SoraAstType *return_type; /* NULL if omitted */
+    } func;                     /* SORA_TYPE_FUNC */
+  } as;
+};
 
 typedef enum SoraUnaryOp {
   SORA_UNOP_NEG,  /* - */
@@ -96,8 +121,10 @@ typedef struct SoraAstTableField {
 
 typedef struct SoraAstFuncBody {
   SoraStr *params;
+  SoraAstType **param_types;  /* parallel to params; NULL entries if omitted */
   size_t param_count;
   bool is_vararg;
+  SoraAstType *return_type;   /* NULL if omitted */
   SoraAstBlock *body;
 } SoraAstFuncBody;
 
@@ -130,6 +157,7 @@ typedef enum SoraAstExprKind {
 struct SoraAstExpr {
   SoraAstExprKind kind;
   SoraSpan span;
+  bool number_is_int;  /* for SORA_EXPR_NUMBER: true if integer literal */
   union {
     bool bool_val;
     double number_val;
@@ -196,6 +224,21 @@ typedef struct SoraAstMatchArm {
   SoraSpan span;
 } SoraAstMatchArm;
 
+typedef enum SoraCompoundOp {
+  SORA_COMP_ADD,     /* += */
+  SORA_COMP_SUB,     /* -= */
+  SORA_COMP_MUL,     /* *= */
+  SORA_COMP_DIV,     /* /= */
+  SORA_COMP_MOD,     /* %= */
+  SORA_COMP_POW,     /* **= */
+  SORA_COMP_BAND,    /* &= */
+  SORA_COMP_BOR,     /* |= */
+  SORA_COMP_BXOR,    /* ^= */
+  SORA_COMP_SHL,     /* <<= */
+  SORA_COMP_SHR,     /* >>= */
+  SORA_COMP_CONCAT   /* ..= */
+} SoraCompoundOp;
+
 typedef enum SoraAstStmtKind {
   SORA_STMT_BLOCK,
   SORA_STMT_IF,
@@ -207,6 +250,7 @@ typedef enum SoraAstStmtKind {
   SORA_STMT_ENUM,
   SORA_STMT_MATCH,
   SORA_STMT_ASSIGN,
+  SORA_STMT_COMPOUND_ASSIGN,
   SORA_STMT_CALL,
   SORA_STMT_RETURN,
   SORA_STMT_BREAK,
@@ -245,6 +289,7 @@ struct SoraAstStmt {
       bool is_const;
       bool is_public;
       SoraStr *names;
+      SoraAstType **types;  /* parallel to names; NULL entries if omitted */
       size_t name_count;
       SoraAstExpr **values;
       size_t value_count;
@@ -276,6 +321,11 @@ struct SoraAstStmt {
       size_t value_count;
     } assign;
     struct {
+      SoraCompoundOp op;
+      SoraAstExpr *target;
+      SoraAstExpr *value;
+    } compound_assign;
+    struct {
       SoraAstExpr *expr;  /* SORA_EXPR_CALL or SORA_EXPR_METHOD_CALL */
     } call_stmt;
     struct {
@@ -297,11 +347,13 @@ typedef struct SoraAstProgram {
   SoraArena arena;
 } SoraAstProgram;
 
-/* Pretty-print AST tree to output stream */
+/* Pretty-print AST tree and type annotations to output stream */
+void sora_ast_type_dump(const SoraAstType *type, FILE *out);
 void sora_ast_dump(const SoraAstProgram *program, FILE *out);
 void sora_ast_program_free(SoraAstProgram *program);
 
 const char *sora_unop_name(SoraUnaryOp op);
 const char *sora_binop_name(SoraBinaryOp op);
+const char *sora_compound_op_name(SoraCompoundOp op);
 
 #endif /* SORA_AST_H */

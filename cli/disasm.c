@@ -153,6 +153,15 @@ static void PrintCode(const Proto* f)
     if (c==0) printf("\t; %d",(int)code[++pc]);
     else printf("\t; %d",c);
     break;
+   case OP_COMPOUND: {
+    static const char *const ops[] = {
+      "+=", "-=", "*=", "/=", "%=", "**=",
+      "&=", "|=", "^=", "<<=", ">>=", "..="
+    };
+    printf("\t; %s", (c >= 0 && c < 12) ? ops[c] : "?=");
+    if (ISK(b)) { printf(" "); PrintConstant(f, INDEXK(b)); }
+    break;
+   }
    default:
     break;
   }

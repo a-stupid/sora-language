@@ -1,0 +1,207 @@
+-- Tests: Go-style gradual type system (any fallback, T?, []T, function types, enum types)
+
+local function assert_type_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected type error for: " .. (label or code))
+    assert(type(err) == "string" and string.find(err, "type error") != nil,
+           "Expected 'type error' message for " .. (label or code) .. ", got: " .. tostring(err))
+}
+
+-- 1. Core Go-style function & variable annotations
+function test(value f64) f64 {
+    return value
+}
+const data string = "Unknown"
+
+assert(test(3.5) == 3.5)
+assert(test(42) == 42) -- integer literal widens cleanly to f64
+assert(data == "Unknown")
+
+-- 2. Gradual `any` fallback with nil and mixed `and`/`or` expressions
+{
+    const data = nil
+    local some = data and "Hello" or 1
+    assert(some == 1)
+
+    local dyn any = "hello"
+    dyn = 123
+    dyn = true
+    assert(dyn == true)
+
+    -- Mixed truthy/falsy ternary with same branch types narrows cleanly
+    local cond bool = true
+    const msg string = cond and "Hello" or "World"
+    assert(msg == "Hello")
+}
+
+-- 3. Nullable types (T?) and narrowing with `or`
+{
+    local name string? = nil
+    const resolved string = name or "Unknown"
+    assert(resolved == "Unknown")
+
+    name = "Sora"
+    const resolved2 string = name or "Unknown"
+    assert(resolved2 == "Sora")
+
+    local uninit f64?
+    assert(uninit == nil)
+    uninit = 9.25
+    assert(uninit == 9.25)
+}
+
+-- 4. Integer vs float numeric types
+{
+    const a i32 = 10
+    const b i64 = 20
+    const c u32 = 30
+    const d u64 = 40
+    const e int = a + b
+    const f f64 = e + 0.5
+    const g f32 = 1.25
+    const h number = f + g
+    assert(c == 30 and d == 40 and e == 30 and h == 31.75)
+
+    local function factorial(n i64) i64 {
+        if n <= 1 {
+            return 1
+        }
+        return n * factorial(n - 1)
+    }
+    assert(factorial(5) == 120)
+}
+
+-- 5. Arrays ([]T) and indexing
+{
+    local nums []f64 = { 1, 2.5, 3 }
+    assert(#nums == 3)
+    local total f64 = nums[1] + nums[2] + nums[3]
+    assert(total == 6.5)
+
+    nums[2] = 10
+    assert(nums[2] == 10)
+
+    local empty []string = {}
+    assert(#empty == 0)
+
+    local function sum_all(arr []f64) f64 {
+        local acc f64 = 0
+        for i = 1, #arr {
+            acc = acc + arr[i]
+        }
+        return acc
+    }
+    assert(sum_all(nums) == 14)
+}
+
+-- 6. First-class function types & void functions
+{
+    local op function(f64, f64) f64 = function(a f64, b f64) f64 {
+        return a * b
+    }
+    assert(op(3, 4) == 12)
+
+    local side_effect i32 = 0
+    local function bump(n i32) void {
+        side_effect = side_effect + n
+        return
+    }
+    bump(7)
+    assert(side_effect == 7)
+
+    -- Named parameter style inside function type
+    local mapper function(x f64) f64 = test
+    assert(mapper(9) == 9)
+}
+
+-- 7. Enum types & bitflags
+{
+    enum Status {
+        Idle,
+        Running,
+        Done,
+    }
+    local s Status = Status.Idle
+    s = Status.Running
+
+    local function status_name(st Status) string {
+        return match st {
+            Status.Idle => "idle",
+            Status.Running => "running",
+            Status.Done => "done",
+            _ => "unknown",
+        }
+    }
+    assert(status_name(s) == "running")
+
+    -- Non-wildcard match expression yields T?
+    const maybe_label string? = match s {
+        Status.Idle => "idle",
+        Status.Running => "running",
+    }
+    assert(maybe_label == "running")
+
+    enum Perm {
+        Read  = 1 << 0,
+        Write = 1 << 1,
+        Exec  = 1 << 2,
+    }
+    local p Perm = Perm.Read | Perm.Write
+    assert(p == 3)
+}
+
+-- 8. Metatable objects work seamlessly with `table`
+{
+    local VecMT = {}
+    VecMT.__add = function(a, b) {
+        return setmetatable({ x = a.x + b.x }, VecMT)
+    }
+    local function vec(x f64) table {
+        return setmetatable({ x = x }, VecMT)
+    }
+    local v1 table = vec(2)
+    local v2 table = vec(5)
+    local v3 = v1 + v2
+    assert(v3.x == 7)
+}
+
+-- 9. Public typed module exports
+{
+    local mod = assert(loadstring([[
+        public const VERSION string = "1.0"
+        public local count i32 = 0
+        public function add(a f64, b f64) f64 {
+            count = count + 1
+            return a + b
+        }
+    ]]))()
+    assert(mod.VERSION == "1.0")
+    assert(mod.add(2, 3.5) == 5.5)
+    assert(mod.count == 1)
+}
+
+-- 10. Negative tests: static type errors caught at compile time
+assert_type_error([[const data string = 123]], "int assigned to string")
+assert_type_error([[local x string = "ok" x = 42]], "reassign int to string")
+assert_type_error([[local x string]], "uninitialized non-nullable string")
+assert_type_error([[local x string = nil]], "nil assigned to non-nullable string")
+assert_type_error([[const n i32 = 3.14]], "float literal assigned to i32")
+assert_type_error([[function f(v f64) f64 { return v } f("bad")]], "wrong arg type")
+assert_type_error([[function f(v f64) f64 { return v } f(1, 2)]], "too many args")
+assert_type_error([[function f(v f64) f64 { return v } f()]], "missing required arg")
+assert_type_error([[function f() f64 { return "bad" }]], "wrong return type")
+assert_type_error([[function f() f64 { local x = 1 }]], "missing return statement")
+assert_type_error([[function f() void { return 1 }]], "return value from void")
+assert_type_error([[function f() void {} const x f64 = f()]], "assign void call result")
+assert_type_error([=[local xs []f64 = { 1, "bad" }]=], "bad array literal element")
+assert_type_error([=[local xs []f64 = { 1 } xs[1] = "bad"]=], "bad array element assign")
+assert_type_error([=[local xs []f64 = { 1 } local v = xs["k"]]=], "non-numeric array index")
+assert_type_error([[enum E { A } local e E = "bad"]], "string assigned to enum")
+assert_type_error([[enum E { A } local x = E.Missing]], "unknown enum variant")
+assert_type_error([[const s string = match 1 { 1 => "one" }]], "nullable match to non-nullable")
+assert_type_error([[const x nonexistent_type = 1]], "unknown type name")
+assert_type_error([[local x = "a" + 1]], "add string and int")
+assert_type_error([[local x = "a" .. nil]], "concat string and nil")
+assert_type_error([[local x i32 = 5 x()]], "call non-callable i32")
+
+print("[PASS] types.sora")

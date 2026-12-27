@@ -1,0 +1,216 @@
+-- Tests: compound assignment (+=, -=, *=, /=, %=, **=, &=, |=, ^=, <<=, >>=, ..=)
+-- and in-place metamethods (__iadd, __isub, __imul, __idiv, __imod, __ipow,
+-- __iband, __ibor, __ibxor, __ishl, __ishr, __iconcat) + fallback to binary metamethods.
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected compile error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+-- 1. All 12 compound operators on primitives
+{
+    local x f64 = 10
+    x += 5
+    assert(x == 15)
+    x -= 3
+    assert(x == 12)
+    x *= 2
+    assert(x == 24)
+    x /= 4
+    assert(x == 6)
+    x %= 4
+    assert(x == 2)
+    x **= 5
+    assert(x == 32)
+
+    local b i64 = 0x0F
+    b &= 0x06
+    assert(b == 0x06)
+    b |= 0x10
+    assert(b == 0x16)
+    b ^= 0x03
+    assert(b == 0x15)
+    b <<= 2
+    assert(b == 0x54)
+    b >>= 1
+    assert(b == 0x2A)
+
+    local s string = "Hello"
+    s ..= ", "
+    s ..= "Sora"
+    s ..= 2026
+    assert(s == "Hello, Sora2026")
+}
+
+-- 2. Targets: upvalues, globals, public locals, table fields, table indices, typed arrays
+{
+    -- Upvalue
+    local acc = 1
+    local function bump(n) {
+        acc += n
+        acc *= 2
+    }
+    bump(4)
+    assert(acc == 10)
+
+    -- Global
+    _G.__sora_test_g = 100
+    __sora_test_g -= 25
+    assert(__sora_test_g == 75)
+    __sora_test_g = nil
+
+    -- Public local live sync inside module
+    local mod = assert(loadstring([[
+        public local score i32 = 10
+        public function add_score(n i32) {
+            score += n
+        }
+    ]]))()
+    assert(mod.score == 10)
+    mod.add_score(15)
+    assert(mod.score == 25)
+
+    -- Table fields & indices
+    local obj = { hp = 50, tag = "hero", slots = { 10, 20, 30 } }
+    obj.hp -= 12
+    obj.tag ..= "_v2"
+    obj.slots[2] *= 3
+    assert(obj.hp == 38)
+    assert(obj.tag == "hero_v2")
+    assert(obj.slots[2] == 60)
+
+    -- Typed array element
+    local arr []f64 = { 1, 2, 3 }
+    arr[2] += 8.5
+    assert(arr[2] == 10.5)
+}
+
+-- 3. LHS object and index expressions are evaluated strictly once
+{
+    local tbl_calls = 0
+    local idx_calls = 0
+    local data = { 10, 20, 30 }
+    local function get_tbl() {
+        tbl_calls += 1
+        return data
+    }
+    local function get_idx() {
+        idx_calls += 1
+        return 2
+    }
+    get_tbl()[get_idx()] += 7
+    assert(tbl_calls == 1)
+    assert(idx_calls == 1)
+    assert(data[2] == 27)
+}
+
+-- 4. Metatable in-place void mutation (no return value -> preserves exact object identity)
+{
+    local VecMT = {}
+    local calls = {}
+    local function rec(name) {
+        calls[name] = (calls[name] or 0) + 1
+    }
+
+    VecMT.__iadd = function(self, o) { rec("iadd") self.v += o.v }
+    VecMT.__isub = function(self, o) { rec("isub") self.v -= o.v }
+    VecMT.__imul = function(self, s) { rec("imul") self.v *= s }
+    VecMT.__idiv = function(self, s) { rec("idiv") self.v /= s }
+    VecMT.__imod = function(self, s) { rec("imod") self.v %= s }
+    VecMT.__ipow = function(self, s) { rec("ipow") self.v **= s }
+    VecMT.__iband = function(self, s) { rec("iband") self.v &= s }
+    VecMT.__ibor  = function(self, s) { rec("ibor")  self.v |= s }
+    VecMT.__ibxor = function(self, s) { rec("ibxor") self.v ^= s }
+    VecMT.__ishl  = function(self, s) { rec("ishl")  self.v <<= s }
+    VecMT.__ishr  = function(self, s) { rec("ishr")  self.v >>= s }
+    VecMT.__iconcat = function(self, s) { rec("iconcat") self.name ..= s }
+
+    local function box(v, name) {
+        return setmetatable({ v = v, name = name or "" }, VecMT)
+    }
+
+    local b = box(10, "vec")
+    local orig = b
+
+    b += box(5)
+    assert(b == orig and b.v == 15)
+    b -= box(3)
+    assert(b == orig and b.v == 12)
+    b *= 2
+    assert(b == orig and b.v == 24)
+    b /= 3
+    assert(b == orig and b.v == 8)
+    b %= 5
+    assert(b == orig and b.v == 3)
+    b **= 3
+    assert(b == orig and b.v == 27)
+
+    b &= 0x0F
+    assert(b == orig and b.v == 11)
+    b |= 0x10
+    assert(b == orig and b.v == 27)
+    b ^= 0x03
+    assert(b == orig and b.v == 24)
+    b <<= 1
+    assert(b == orig and b.v == 48)
+    b >>= 2
+    assert(b == orig and b.v == 12)
+
+    b ..= "_ok"
+    assert(b == orig and b.name == "vec_ok")
+
+    assert(calls.iadd == 1 and calls.isub == 1 and calls.imul == 1)
+    assert(calls.idiv == 1 and calls.imod == 1 and calls.ipow == 1)
+    assert(calls.iband == 1 and calls.ibor == 1 and calls.ibxor == 1)
+    assert(calls.ishl == 1 and calls.ishr == 1 and calls.iconcat == 1)
+}
+
+-- 5. Metatable __iadd returning a replacement object updates the variable
+{
+    local MT = {}
+    MT.__iadd = function(self, n) {
+        return setmetatable({ v = self.v + n, replaced = true }, MT)
+    }
+    local a = setmetatable({ v = 5 }, MT)
+    local orig = a
+    a += 10
+    assert(a != orig and a.v == 15 and a.replaced == true)
+}
+
+-- 6. Fallback to standard binary metamethods (__add, __mul, __band, __concat) when __i* absent
+{
+    local MT = {}
+    MT.__add = function(a, b) { return setmetatable({ v = a.v + b.v, tag = a.tag }, MT) }
+    MT.__mul = function(a, s) { return setmetatable({ v = a.v * s, tag = a.tag }, MT) }
+    MT.__band = function(a, m) { return setmetatable({ v = a.v & m, tag = a.tag }, MT) }
+    MT.__concat = function(a, s) { return setmetatable({ v = a.v, tag = a.tag .. s }, MT) }
+
+    local x = setmetatable({ v = 7, tag = "a" }, MT)
+    x += setmetatable({ v = 8 }, MT)
+    assert(x.v == 15)
+    x *= 2
+    assert(x.v == 30)
+    x &= 0x0F
+    assert(x.v == 14)
+    x ..= "_b"
+    assert(x.tag == "a_b")
+}
+
+-- 7. Compile-time const & type checks + runtime readonly enum protection
+assert_syntax_error([[const x = 10 x += 1]], "const local compound assign")
+assert_syntax_error([[const x = 10 local f = function() { x += 1 }]], "const upvalue compound assign")
+assert_syntax_error([[local s string = "hi" s += 1]], "type error string +=")
+assert_syntax_error([[local n i32 = 10 n += 1.5]], "type error i32 += float")
+assert_syntax_error([[local n i32 = 10 n /= 2]], "type error i32 /= yields float")
+assert_syntax_error([=[local xs []i32 = { 1 } xs[1] += 2.5]=], "type error array element +=")
+
+{
+    enum E { A = 1 }
+    local ok, err = pcall(function() {
+        E.A += 1
+    })
+    assert(not ok and string.find(err, "readonly") != nil)
+}
+
+print("[PASS] compound.sora")

@@ -212,11 +212,28 @@ OP_BXOR,/*	A B C	R(A) := RK(B) ^ RK(C)				*/
 OP_SHL,/*	A B C	R(A) := RK(B) << RK(C)				*/
 OP_SHR,/*	A B C	R(A) := RK(B) >> RK(C)				*/
 OP_BNOT,/*	A B	R(A) := ~R(B)					*/
-OP_FREEZE/*	A	mark table R(A) as readonly			*/
+OP_FREEZE,/*	A	mark table R(A) as readonly			*/
+OP_COMPOUND/*	A B C	R(A) <op_C>= RK(B) (tries __i* then fallback)	*/
 } OpCode;
 
 
-#define NUM_OPCODES	(cast(int, OP_FREEZE) + 1)
+#define NUM_OPCODES	(cast(int, OP_COMPOUND) + 1)
+
+/* Sub-opcodes passed in argument C of OP_COMPOUND */
+enum {
+  SORA_OP_IADD = 0,
+  SORA_OP_ISUB,
+  SORA_OP_IMUL,
+  SORA_OP_IDIV,
+  SORA_OP_IMOD,
+  SORA_OP_IPOW,
+  SORA_OP_IBAND,
+  SORA_OP_IBOR,
+  SORA_OP_IBXOR,
+  SORA_OP_ISHL,
+  SORA_OP_ISHR,
+  SORA_OP_ICONCAT
+};
 
 
 

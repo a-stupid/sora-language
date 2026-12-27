@@ -345,6 +345,58 @@ static void Arith (lua_State *L, StkId ra, const TValue *rb,
 }
 
 
+static void CompoundOp (lua_State *L, StkId ra, TValue *rb, int subop) {
+  static const TMS itm_map[] = {
+    TM_IADD, TM_ISUB, TM_IMUL, TM_IDIV, TM_IMOD, TM_IPOW,
+    TM_IBAND, TM_IBOR, TM_IBXOR, TM_ISHL, TM_ISHR, TM_ICONCAT
+  };
+  static const TMS fb_map[] = {
+    TM_ADD, TM_SUB, TM_MUL, TM_DIV, TM_MOD, TM_POW,
+    TM_BAND, TM_BOR, TM_BXOR, TM_SHL, TM_SHR, TM_CONCAT
+  };
+  const TValue *tm;
+  lua_assert(subop >= SORA_OP_IADD && subop <= SORA_OP_ICONCAT);
+  tm = luaT_gettmbyobj(L, ra, itm_map[subop]);
+  if (!ttisnil(tm)) {
+    /* Invoke __i* metamethod: tm(lhs, rhs). If it returns non-nil, update ra;
+       if it returns nil (void in-place mutation), preserve ra as-is. */
+    ptrdiff_t ra_off = savestack(L, ra);
+    setobj2s(L, L->top, tm);
+    setobj2s(L, L->top + 1, ra);
+    setobj2s(L, L->top + 2, rb);
+    luaD_checkstack(L, 3);
+    L->top += 3;
+    luaD_call(L, L->top - 3, 1);
+    ra = restorestack(L, ra_off);
+    L->top--;
+    if (!ttisnil(L->top)) {
+      setobjs2s(L, ra, L->top);
+    }
+    return;
+  }
+  if (subop == SORA_OP_ICONCAT) {
+    if ((ttisstring(ra) || ttisnumber(ra)) &&
+        (ttisstring(rb) || ttisnumber(rb))) {
+      ptrdiff_t ra_off = savestack(L, ra);
+      setobj2s(L, L->top, ra);
+      setobj2s(L, L->top + 1, rb);
+      luaD_checkstack(L, 2);
+      L->top += 2;
+      luaV_concat(L, 2, cast_int(L->top - L->base) - 1);
+      ra = restorestack(L, ra_off);
+      setobjs2s(L, ra, L->top - 2);
+      L->top -= 2;
+      luaC_checkGC(L);
+    }
+    else if (!call_binTM(L, ra, rb, ra, TM_CONCAT)) {
+      luaG_concaterror(L, ra, rb);
+    }
+    return;
+  }
+  Arith(L, ra, ra, rb, fb_map[subop]);
+}
+
+
 
 /*
 ** some macros for common tasks in `luaV_execute'
@@ -803,6 +855,31 @@ void luaV_execute (lua_State *L, int nexeccalls) {
       case OP_FREEZE: {
         if (ttistable(ra))
           hvalue(ra)->readonly = 1;
+        continue;
+      }
+      case OP_COMPOUND: {
+        TValue *rb = RKB(i);
+        int subop = GETARG_C(i);
+        if (subop != SORA_OP_ICONCAT && ttisnumber(ra) && ttisnumber(rb)) {
+          lua_Number na = nvalue(ra), nb = nvalue(rb);
+          switch (subop) {
+            case SORA_OP_IADD:  setnvalue(ra, luai_numadd(na, nb)); break;
+            case SORA_OP_ISUB:  setnvalue(ra, luai_numsub(na, nb)); break;
+            case SORA_OP_IMUL:  setnvalue(ra, luai_nummul(na, nb)); break;
+            case SORA_OP_IDIV:  setnvalue(ra, luai_numdiv(na, nb)); break;
+            case SORA_OP_IMOD:  setnvalue(ra, luai_nummod(na, nb)); break;
+            case SORA_OP_IPOW:  setnvalue(ra, luai_numpow(na, nb)); break;
+            case SORA_OP_IBAND: setnvalue(ra, sora_numband(na, nb)); break;
+            case SORA_OP_IBOR:  setnvalue(ra, sora_numbor(na, nb)); break;
+            case SORA_OP_IBXOR: setnvalue(ra, sora_numbxor(na, nb)); break;
+            case SORA_OP_ISHL:  setnvalue(ra, sora_numshl(na, nb)); break;
+            case SORA_OP_ISHR:  setnvalue(ra, sora_numshr(na, nb)); break;
+            default: lua_assert(0); break;
+          }
+        }
+        else {
+          Protect(CompoundOp(L, ra, rb, subop));
+        }
         continue;
       }
     }

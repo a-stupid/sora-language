@@ -104,6 +104,24 @@ const char *sora_binop_name(SoraBinaryOp op) {
   return "?";
 }
 
+const char *sora_compound_op_name(SoraCompoundOp op) {
+  switch (op) {
+    case SORA_COMP_ADD:    return "+=";
+    case SORA_COMP_SUB:    return "-=";
+    case SORA_COMP_MUL:    return "*=";
+    case SORA_COMP_DIV:    return "/=";
+    case SORA_COMP_MOD:    return "%=";
+    case SORA_COMP_POW:    return "**=";
+    case SORA_COMP_BAND:   return "&=";
+    case SORA_COMP_BOR:    return "|=";
+    case SORA_COMP_BXOR:   return "^=";
+    case SORA_COMP_SHL:    return "<<=";
+    case SORA_COMP_SHR:    return ">>=";
+    case SORA_COMP_CONCAT: return "..=";
+  }
+  return "?=";
+}
+
 /* =========================================================================
 ** AST Pretty-Printer
 ** ========================================================================= */
@@ -135,6 +153,43 @@ static void dump_str_quoted(FILE *out, SoraStr s) {
   fputc('"', out);
 }
 
+void sora_ast_type_dump(const SoraAstType *type, FILE *out) {
+  size_t i;
+  if (type == NULL || out == NULL) return;
+  switch (type->kind) {
+    case SORA_TYPE_NAMED:
+      fwrite(type->as.name.data, 1, type->as.name.len, out);
+      break;
+    case SORA_TYPE_NIL:
+      fputs("nil", out);
+      break;
+    case SORA_TYPE_ARRAY:
+      fputs("[]", out);
+      sora_ast_type_dump(type->as.elem, out);
+      break;
+    case SORA_TYPE_OPTIONAL:
+      sora_ast_type_dump(type->as.elem, out);
+      fputc('?', out);
+      break;
+    case SORA_TYPE_FUNC:
+      fputs("function(", out);
+      for (i = 0; i < type->as.func.param_count; i++) {
+        if (i > 0) fputs(", ", out);
+        sora_ast_type_dump(type->as.func.param_types[i], out);
+      }
+      if (type->as.func.is_vararg) {
+        if (type->as.func.param_count > 0) fputs(", ", out);
+        fputs("...", out);
+      }
+      fputc(')', out);
+      if (type->as.func.return_type != NULL) {
+        fputc(' ', out);
+        sora_ast_type_dump(type->as.func.return_type, out);
+      }
+      break;
+  }
+}
+
 static void dump_block(const SoraAstBlock *blk, FILE *out, int depth);
 static void dump_expr(const SoraAstExpr *expr, FILE *out, int depth);
 
@@ -145,12 +200,21 @@ static void dump_func_body(const SoraAstFuncBody *fb, FILE *out, int depth) {
   for (i = 0; i < fb->param_count; i++) {
     if (i > 0) fputs(", ", out);
     fwrite(fb->params[i].data, 1, fb->params[i].len, out);
+    if (fb->param_types != NULL && fb->param_types[i] != NULL) {
+      fputc(' ', out);
+      sora_ast_type_dump(fb->param_types[i], out);
+    }
   }
   if (fb->is_vararg) {
     if (fb->param_count > 0) fputs(", ", out);
     fputs("...", out);
   }
-  fputs(")\n", out);
+  fputc(')', out);
+  if (fb->return_type != NULL) {
+    fputs(" -> ", out);
+    sora_ast_type_dump(fb->return_type, out);
+  }
+  fputc('\n', out);
   dump_block(fb->body, out, depth);
 }
 
@@ -320,6 +384,10 @@ static void dump_stmt(const SoraAstStmt *stmt, FILE *out, int depth) {
       for (i = 0; i < stmt->as.var_decl.name_count; i++) {
         if (i > 0) fputs(", ", out);
         fwrite(stmt->as.var_decl.names[i].data, 1, stmt->as.var_decl.names[i].len, out);
+        if (stmt->as.var_decl.types != NULL && stmt->as.var_decl.types[i] != NULL) {
+          fputc(' ', out);
+          sora_ast_type_dump(stmt->as.var_decl.types[i], out);
+        }
       }
       fputs(")\n", out);
       for (i = 0; i < stmt->as.var_decl.value_count; i++)
@@ -381,6 +449,12 @@ static void dump_stmt(const SoraAstStmt *stmt, FILE *out, int depth) {
         dump_expr(stmt->as.assign.targets[i], out, depth + 1);
       for (i = 0; i < stmt->as.assign.value_count; i++)
         dump_expr(stmt->as.assign.values[i], out, depth + 1);
+      break;
+    case SORA_STMT_COMPOUND_ASSIGN:
+      fprintf(out, "CompoundAssignStmt(%s)\n",
+              sora_compound_op_name(stmt->as.compound_assign.op));
+      dump_expr(stmt->as.compound_assign.target, out, depth + 1);
+      dump_expr(stmt->as.compound_assign.value, out, depth + 1);
       break;
     case SORA_STMT_CALL:
       fputs("CallStmt\n", out);

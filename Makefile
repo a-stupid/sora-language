@@ -41,6 +41,9 @@ AST_SRC = \
 	ast/lexer.c \
 	ast/parser.c
 
+ANALYSIS_SRC = \
+	analysis/typecheck.c
+
 COMPILER_SRC = \
 	compiler/compiler.c \
 	compiler/codegen.c \
@@ -82,6 +85,7 @@ AST_TEST_SRC  = tests/ast_test.c
 
 COMMON_OBJ    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMMON_SRC))
 AST_OBJ       = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_SRC))
+ANALYSIS_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(ANALYSIS_SRC))
 COMPILER_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMPILER_SRC))
 VM_OBJ        = $(patsubst %.c,$(BUILD_DIR)/%.o,$(VM_SRC))
 STDLIB_OBJ    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(STDLIB_SRC))
@@ -89,7 +93,7 @@ SORA_CLI_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORA_CLI_SRC))
 SORAC_CLI_OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORAC_CLI_SRC))
 AST_TEST_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_TEST_SRC))
 
-ALL_OBJS = $(COMMON_OBJ) $(AST_OBJ) $(COMPILER_OBJ) $(VM_OBJ) $(STDLIB_OBJ) \
+ALL_OBJS = $(COMMON_OBJ) $(AST_OBJ) $(ANALYSIS_OBJ) $(COMPILER_OBJ) $(VM_OBJ) $(STDLIB_OBJ) \
            $(SORA_CLI_OBJ) $(SORAC_CLI_OBJ) $(AST_TEST_OBJ)
 ALL_DEPS = $(ALL_OBJS:.o=.d)
 
@@ -97,11 +101,12 @@ ALL_DEPS = $(ALL_OBJS:.o=.d)
 
 LIB_COMMON   = $(BUILD_DIR)/libsora_common.a
 LIB_AST      = $(BUILD_DIR)/libsora_ast.a
+LIB_ANALYSIS = $(BUILD_DIR)/libsora_analysis.a
 LIB_COMPILER = $(BUILD_DIR)/libsora_compiler.a
 LIB_VM       = $(BUILD_DIR)/libsora_vm.a
 LIB_STDLIB   = $(BUILD_DIR)/libsora_stdlib.a
 
-CORE_LIBS = $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_AST) $(LIB_VM) $(LIB_COMMON)
+CORE_LIBS = $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_ANALYSIS) $(LIB_AST) $(LIB_VM) $(LIB_COMMON)
 
 SORA_BIN     = $(BIN_DIR)/sora$(EXE)
 SORAC_BIN    = $(BIN_DIR)/sorac$(EXE)
@@ -111,9 +116,13 @@ SORA_TESTS   = $(sort $(wildcard tests/*.sora))
 
 .PHONY: all clean test
 
-all: $(SORA_BIN) $(SORAC_BIN) $(LIB_AST)
+all: $(SORA_BIN) $(SORAC_BIN) $(LIB_AST) $(LIB_ANALYSIS)
 
 $(BUILD_DIR)/ast/%.o: ast/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(AST_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/analysis/%.o: analysis/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(AST_CFLAGS) -c $< -o $@
 
@@ -135,6 +144,11 @@ $(LIB_AST): $(AST_OBJ)
 	$(AR) $(ARFLAGS) $@ $^
 	$(RANLIB) $@
 
+$(LIB_ANALYSIS): $(ANALYSIS_OBJ)
+	@mkdir -p $(dir $@)
+	$(AR) $(ARFLAGS) $@ $^
+	$(RANLIB) $@
+
 $(LIB_COMPILER): $(COMPILER_OBJ)
 	@mkdir -p $(dir $@)
 	$(AR) $(ARFLAGS) $@ $^
@@ -150,11 +164,11 @@ $(LIB_STDLIB): $(STDLIB_OBJ)
 	$(AR) $(ARFLAGS) $@ $^
 	$(RANLIB) $@
 
-$(SORA_BIN): $(SORA_CLI_OBJ) $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_AST) $(LIB_COMMON)
+$(SORA_BIN): $(SORA_CLI_OBJ) $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_ANALYSIS) $(LIB_AST) $(LIB_COMMON)
 	@mkdir -p $(dir $@)
 	$(CC) -o $@ $(SORA_CLI_OBJ) $(CORE_LIBS) $(PLAT_LIBS)
 
-$(SORAC_BIN): $(SORAC_CLI_OBJ) $(LIB_AST) $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_COMMON)
+$(SORAC_BIN): $(SORAC_CLI_OBJ) $(LIB_ANALYSIS) $(LIB_AST) $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_COMMON)
 	@mkdir -p $(dir $@)
 	$(CC) -o $@ $(SORAC_CLI_OBJ) $(CORE_LIBS) $(PLAT_LIBS)
 

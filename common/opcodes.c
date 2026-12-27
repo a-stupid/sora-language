@@ -59,6 +59,7 @@ const char *const luaP_opnames[NUM_OPCODES+1] = {
   "SHR",
   "BNOT",
   "FREEZE",
+  "COMPOUND",
   NULL
 };
 
@@ -112,6 +113,7 @@ const lu_byte luaP_opmodes[NUM_OPCODES] = {
  ,opmode(0, 1, OpArgK, OpArgK, iABC)		/* OP_SHR */
  ,opmode(0, 1, OpArgR, OpArgN, iABC)		/* OP_BNOT */
  ,opmode(0, 0, OpArgN, OpArgN, iABC)		/* OP_FREEZE */
+ ,opmode(0, 1, OpArgK, OpArgU, iABC)		/* OP_COMPOUND */
 };
 
 #include <stdint.h>

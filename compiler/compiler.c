@@ -14,6 +14,7 @@
 
 #include "ast/ast.h"
 #include "ast/parser.h"
+#include "analysis/typecheck.h"
 
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
@@ -1209,6 +1210,107 @@ static void compile_assign (LexState *ls, const SoraAstStmt *stmt) {
 }
 
 
+static int map_compound_subop (SoraCompoundOp op) {
+  switch (op) {
+    case SORA_COMP_ADD:    return SORA_OP_IADD;
+    case SORA_COMP_SUB:    return SORA_OP_ISUB;
+    case SORA_COMP_MUL:    return SORA_OP_IMUL;
+    case SORA_COMP_DIV:    return SORA_OP_IDIV;
+    case SORA_COMP_MOD:    return SORA_OP_IMOD;
+    case SORA_COMP_POW:    return SORA_OP_IPOW;
+    case SORA_COMP_BAND:   return SORA_OP_IBAND;
+    case SORA_COMP_BOR:    return SORA_OP_IBOR;
+    case SORA_COMP_BXOR:   return SORA_OP_IBXOR;
+    case SORA_COMP_SHL:    return SORA_OP_ISHL;
+    case SORA_COMP_SHR:    return SORA_OP_ISHR;
+    case SORA_COMP_CONCAT: return SORA_OP_ICONCAT;
+  }
+  return SORA_OP_IADD;
+}
+
+
+static void compile_compound_assign (LexState *ls, const SoraAstStmt *stmt) {
+  FuncState *fs = ls->fs;
+  int subop = map_compound_subop(stmt->as.compound_assign.op);
+  const SoraAstExpr *target = stmt->as.compound_assign.target;
+  expdesc rhs;
+  int rkb;
+
+  if (target->kind == SORA_EXPR_IDENT) {
+    expdesc var;
+    resolve_var(ls, intern_sora_str(ls, target->as.ident), &var);
+    check_assignable(ls, &var);
+
+    if (var.k == VLOCAL) {
+      compile_expr(ls, stmt->as.compound_assign.value, &rhs);
+      rkb = luaK_exp2RK(fs, &rhs);
+      luaK_codeABC(fs, OP_COMPOUND, var.u.s.info, rkb, subop);
+      sync_public_var(ls, &var);
+    }
+    else if (var.k == VUPVAL) {
+      int tmp = fs->freereg;
+      expdesc res;
+      luaK_reserveregs(fs, 1);
+      luaK_codeABC(fs, OP_GETUPVAL, tmp, var.u.s.info, 0);
+      compile_expr(ls, stmt->as.compound_assign.value, &rhs);
+      rkb = luaK_exp2RK(fs, &rhs);
+      luaK_codeABC(fs, OP_COMPOUND, tmp, rkb, subop);
+      init_exp(&res, VNONRELOC, tmp);
+      luaK_storevar(fs, &var, &res);
+      sync_public_var(ls, &var);
+    }
+    else {
+      int tmp = fs->freereg;
+      expdesc res;
+      luaK_reserveregs(fs, 1);
+      luaK_codeABx(fs, OP_GETGLOBAL, tmp, var.u.s.info);
+      compile_expr(ls, stmt->as.compound_assign.value, &rhs);
+      rkb = luaK_exp2RK(fs, &rhs);
+      luaK_codeABC(fs, OP_COMPOUND, tmp, rkb, subop);
+      init_exp(&res, VNONRELOC, tmp);
+      luaK_storevar(fs, &var, &res);
+    }
+  }
+  else {
+    /* SORA_EXPR_FIELD or SORA_EXPR_INDEX: evaluate object & key strictly once */
+    expdesc obj, key;
+    int obj_reg, rk_key, val_reg;
+
+    if (target->kind == SORA_EXPR_FIELD) {
+      compile_expr(ls, target->as.field_access.object, &obj);
+      luaK_exp2nextreg(fs, &obj);
+      obj_reg = obj.u.s.info;
+      codestring(ls, &key, intern_sora_str(ls, target->as.field_access.field));
+      rk_key = luaK_exp2RK(fs, &key);
+    }
+    else {
+      compile_expr(ls, target->as.index_access.object, &obj);
+      luaK_exp2nextreg(fs, &obj);
+      obj_reg = obj.u.s.info;
+      compile_expr(ls, target->as.index_access.index, &key);
+      if (key.k == VK || key.k == VKNUM || key.k == VTRUE ||
+          key.k == VFALSE || key.k == VNIL) {
+        rk_key = luaK_exp2RK(fs, &key);
+      }
+      else {
+        luaK_exp2nextreg(fs, &key);
+        rk_key = key.u.s.info;
+      }
+    }
+
+    val_reg = fs->freereg;
+    luaK_reserveregs(fs, 1);
+    luaK_codeABC(fs, OP_GETTABLE, val_reg, obj_reg, rk_key);
+
+    compile_expr(ls, stmt->as.compound_assign.value, &rhs);
+    rkb = luaK_exp2RK(fs, &rhs);
+    luaK_codeABC(fs, OP_COMPOUND, val_reg, rkb, subop);
+
+    luaK_codeABC(fs, OP_SETTABLE, obj_reg, rk_key, val_reg);
+  }
+}
+
+
 static void compile_return (LexState *ls, const SoraAstStmt *stmt) {
   FuncState *fs = ls->fs;
   int first, nret;
@@ -1280,6 +1382,9 @@ static void compile_stmt (LexState *ls, const SoraAstStmt *stmt) {
     case SORA_STMT_ASSIGN:
       compile_assign(ls, stmt);
       break;
+    case SORA_STMT_COMPOUND_ASSIGN:
+      compile_compound_assign(ls, stmt);
+      break;
     case SORA_STMT_CALL: {
       expdesc v;
       compile_expr(ls, stmt->as.call_stmt.expr, &v);
@@ -1344,6 +1449,7 @@ static char *read_zio_all (ZIO *z, size_t *out_len) {
 Proto *luaY_parser (lua_State *L, ZIO *z, Mbuffer *buff, const char *name) {
   SoraAstProgram prog;
   SoraAstError err;
+  SoraTypeError tc_err;
   struct LexState ls;
   struct FuncState funcstate;
   size_t src_len = 0;
@@ -1364,6 +1470,14 @@ Proto *luaY_parser (lua_State *L, ZIO *z, Mbuffer *buff, const char *name) {
     luaD_throw(L, LUA_ERRSYNTAX);
   }
   free(src);
+
+  if (!sora_typecheck(&prog, &tc_err)) {
+    char chunkid[LUA_IDSIZE];
+    sora_ast_program_free(&prog);
+    luaO_chunkid(chunkid, name, LUA_IDSIZE);
+    luaO_pushfstring(L, "%s:%d: type error: %s", chunkid, tc_err.loc.line, tc_err.message);
+    luaD_throw(L, LUA_ERRSYNTAX);
+  }
 
   memset(&ls, 0, sizeof(ls));
   ls.L = L;
