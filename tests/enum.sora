@@ -1,0 +1,80 @@
+-- Tests: enum declarations (auto values, explicit values, bitflags, readonly, public enum)
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected syntax error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+-- 1. Auto-increment starting from 0 and continuing after explicit integer
+enum Status {
+    Idle,
+    Running,
+    Done = 10,
+    Archived,
+}
+assert(Status.Idle == 0)
+assert(Status.Running == 1)
+assert(Status.Done == 10)
+assert(Status.Archived == 11)
+
+-- 2. Bitflag enum using bitwise expressions
+local enum Perm {
+    None  = 0,
+    Read  = 1 << 0,
+    Write = 1 << 1,
+    Exec  = 1 << 2,
+    All   = (1 << 0) | (1 << 1) | (1 << 2),
+}
+assert(Perm.None == 0)
+assert(Perm.Read == 1)
+assert(Perm.Write == 2)
+assert(Perm.Exec == 4)
+assert(Perm.All == 7)
+assert((Perm.Read | Perm.Exec) == 5)
+assert((Perm.All & ~Perm.Write) == 5)
+
+-- 3. String-valued enum
+enum HttpMethod {
+    Get  = "GET",
+    Post = "POST",
+}
+assert(HttpMethod.Get == "GET")
+assert(HttpMethod.Post == "POST")
+
+-- 4. pairs() works natively on enum tables
+local count = 0
+for k, v in pairs(Status) {
+    assert(type(k) == "string" and type(v) == "number")
+    count = count + 1
+}
+assert(count == 4)
+
+-- 5. Enum binding is const at compile time
+assert_syntax_error("enum E { A } E = {}", "reassign enum variable")
+assert_syntax_error("enum E { A } local f = function() { E = nil }", "reassign enum upvalue")
+
+-- 6. Enum table is readonly (frozen) at runtime
+local ok_mod, err_mod = pcall(function() {
+    Status.Idle = 999
+})
+assert(not ok_mod and string.find(err_mod, "readonly") != nil)
+
+local ok_add, err_add = pcall(function() {
+    Status.Extra = 123
+})
+assert(not ok_add and string.find(err_add, "readonly") != nil)
+
+-- 7. public enum inside a module
+local mod = assert(loadstring([[
+    public enum Color {
+        Red = 1,
+        Green,
+        Blue,
+    }
+]]))()
+assert(mod.Color.Red == 1)
+assert(mod.Color.Green == 2)
+assert(mod.Color.Blue == 3)
+
+print("[PASS] enum.sora")

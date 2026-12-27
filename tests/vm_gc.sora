@@ -1,0 +1,50 @@
+-- Tests: VM bytecode signature, dump/load roundtrip, coroutines, metatables, and GC
+
+-- 1. Bytecode dump/load with \033SOR signature
+local function sample(x) {
+    if x > 0 {
+        return x * 2
+    } else {
+        return -x
+    }
+}
+local bc = string.dump(sample)
+assert(string.sub(bc, 1, 4) == "\027SOR", "Expected \\027SOR bytecode signature")
+local restored = assert(loadstring(bc))
+assert(restored(5) == 10)
+assert(restored(-4) == 4)
+
+-- 2. Coroutines
+local co = coroutine.create(function(n) {
+    for i = 1, n {
+        coroutine.yield(i * i)
+    }
+    return "done"
+})
+local ok1, v1 = coroutine.resume(co, 3)
+local ok2, v2 = coroutine.resume(co)
+local ok3, v3 = coroutine.resume(co)
+local ok4, v4 = coroutine.resume(co)
+assert(ok1 and v1 == 1)
+assert(ok2 and v2 == 4)
+assert(ok3 and v3 == 9)
+assert(ok4 and v4 == "done")
+
+-- 3. GC weak-value table collection
+local weak = setmetatable({}, { __mode = "v" })
+{
+    local temp = { payload = "ephemeral" }
+    weak.item = temp
+    assert(weak.item.payload == "ephemeral")
+}
+collectgarbage("collect")
+assert(weak.item == nil, "GC should collect unreferenced table")
+
+-- 4. GC allocation stress
+for i = 1, 5000 {
+    local t = { i, i + 1, i + 2 }
+    assert(t[1] == i)
+}
+collectgarbage("collect")
+
+print("[PASS] vm_gc.sora")

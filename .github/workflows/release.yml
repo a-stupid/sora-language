@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-latest
+            shell: bash
+            archive: tar.gz
+          - platform: macos-arm64
+            os: macos-latest
+            shell: bash
+            archive: tar.gz
+          - platform: windows-x86_64
+            os: windows-latest
+            shell: msys2 {0}
+            archive: zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            make
+            zip
+
+      - name: Build and test
+        shell: ${{ matrix.shell }}
+        run: |
+          make -j4
+          make test
+
+      - name: Package release archive
+        shell: ${{ matrix.shell }}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCHIVE: ${{ matrix.archive }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          fi
+          STAGE="dist/sora-${TAG}-${PLATFORM}"
+          mkdir -p "${STAGE}"
+          if [ "${ARCHIVE}" = "zip" ]; then
+            cp bin/sora.exe bin/sorac.exe README.md COPYRIGHT "${STAGE}/"
+            (cd dist && zip -r "sora-${TAG}-${PLATFORM}.zip" "sora-${TAG}-${PLATFORM}")
+          else
+            cp bin/sora bin/sorac README.md COPYRIGHT "${STAGE}/"
+            tar -czf "dist/sora-${TAG}-${PLATFORM}.tar.gz" -C dist "sora-${TAG}-${PLATFORM}"
+          fi
+
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: sora-${{ matrix.platform }}
+          path: dist/sora-*.${{ matrix.archive }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum sora-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: Sora ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/sora-*.tar.gz
+            release-assets/sora-*.zip
+            release-assets/SHA256SUMS.txt

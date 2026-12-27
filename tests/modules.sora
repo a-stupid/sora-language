@@ -1,0 +1,63 @@
+-- Tests: public module exports (public local / public const / public function) & require()
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected syntax error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+local counter = require("tests.modules.counter")
+assert(type(counter) == "table")
+assert(counter.NAME == "counter")
+assert(counter.VERSION == 1)
+assert(counter.total_created == 0)
+assert(counter.double(21) == 42)
+
+-- private module symbols must not leak to exports or globals
+assert(counter.secret_offset == nil)
+assert(counter.multiplier == nil)
+assert(counter.format_label == nil)
+assert(_G.new == nil and _G.NAME == nil and _G.total_created == nil)
+
+-- live updates on public local mutated inside exported functions
+local c1 = counter.new(5)
+assert(c1.value == 10)
+assert(c1.inc(3) == 13)
+assert(c1.label() == "counter:1")
+assert(c1.secret() == 100)
+assert(counter.total_created == 1)
+
+local c2 = counter.new(1)
+assert(c2.label() == "counter:2")
+assert(counter.total_created == 2)
+
+counter.reset_counter()
+assert(counter.total_created == 0)
+
+-- inline module: top-level public local reassignment + recursion + bare return
+local mod = assert(loadstring([[
+    public local count = 1
+    public const LIMIT = 5
+    public function fact(n) {
+        if n <= 1 { return 1 }
+        return n * fact(n - 1)
+    }
+    count = 4
+    if true {
+        return
+    }
+    count = 999
+]]))()
+assert(mod.count == 4)
+assert(mod.LIMIT == 5)
+assert(mod.fact(5) == 120)
+
+-- invalid public usage
+assert_syntax_error("function f() { public local x = 1 }", "public inside function")
+assert_syntax_error("if true { public const X = 1 }", "public inside block")
+assert_syntax_error("public x = 1", "public without local/const/function")
+assert_syntax_error("public const X = 1; X = 2", "reassign public const")
+assert_syntax_error("public const X = 1; public function f() { X = 2 }", "reassign public const in closure")
+assert_syntax_error("public const function f() {} function f() {}", "overwrite public const function")
+
+print("[PASS] modules.sora")

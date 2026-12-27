@@ -1,0 +1,44 @@
+-- Tests: const declarations and compile-time immutability
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected syntax error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+const a = 10
+const b, c = 20, 30
+assert(a == 10 and b == 20 and c == 30)
+
+-- const function
+const function add(x, y) {
+    return x + y
+}
+assert(add(3, 4) == 7)
+
+-- mutating table fields of a const binding is allowed
+const cfg = { port = 8080 }
+cfg.port = 9090
+assert(cfg.port == 9090)
+
+-- shadowing const in inner scope with mutable local is allowed
+{
+    local a = 99
+    a = 100
+    assert(a == 100)
+}
+assert(a == 10)
+
+-- const captured in closure is readable
+local reader = function() { return a + b }
+assert(reader() == 30)
+
+-- compile-time errors for reassigning const or omitting initializer
+assert_syntax_error("const x", "const without initializer")
+assert_syntax_error("const x = 1; x = 2", "reassign local const")
+assert_syntax_error("const x = 1; local y = 0; y, x = 2, 3", "reassign const in multi-assign")
+assert_syntax_error("const x = 1; local f = function() { x = 2 }", "reassign const upvalue")
+assert_syntax_error("const x = 1; local f = function() { return function() { x = 2 } }", "reassign nested const upvalue")
+assert_syntax_error("const function f() {} function f() {}", "overwrite const function")
+
+print("[PASS] const.sora")

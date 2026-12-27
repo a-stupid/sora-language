@@ -1,0 +1,64 @@
+-- Tests: if / else if / else and standalone { ... } lexical blocks
+
+-- 1. if / else if / else branches
+local function classify(n) {
+    if n < 0 {
+        return "neg"
+    } else if n == 0 {
+        return "zero"
+    } else if n < 10 {
+        return "small"
+    } else {
+        return "large"
+    }
+}
+assert(classify(-5) == "neg")
+assert(classify(0) == "zero")
+assert(classify(7) == "small")
+assert(classify(42) == "large")
+
+-- else if without final else
+local hit = false
+if false {
+    hit = "first"
+} else if true {
+    hit = "second"
+}
+assert(hit == "second")
+
+-- parenthesized conditions
+local ok = false
+if (1 + 1 == 2) {
+    ok = true
+}
+assert(ok == true)
+
+-- table literal directly as condition (no call ambiguity)
+local tbl_truthy = false
+if { a = 1 } {
+    tbl_truthy = true
+}
+assert(tbl_truthy == true)
+
+-- 2. Standalone scoped blocks { ... }
+local x = 1
+local get_inner
+{
+    local x = 99
+    assert(x == 99)
+    get_inner = function() {
+        return x
+    }
+}
+assert(x == 1)
+assert(get_inner() == 99)
+
+-- standalone block directly following an assignment
+local a = 5
+local b = a
+{
+    local c = b + 1
+    assert(c == 6)
+}
+
+print("[PASS] blocks.sora")

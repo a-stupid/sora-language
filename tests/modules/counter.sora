@@ -1,0 +1,40 @@
+-- Sample Sora module using public exports (no trailing return needed!)
+
+local secret_offset = 100
+const multiplier = 2
+
+public const NAME = "counter"
+public const VERSION = 1
+
+public local total_created = 0
+
+local function format_label(n) {
+    return NAME .. ":" .. tostring(n)
+}
+
+public function new(start) {
+    total_created = total_created + 1
+    local state = {
+        value = (start or 0) * multiplier,
+        id = total_created,
+    }
+    state.inc = function(delta) {
+        state.value = state.value + (delta or 1)
+        return state.value
+    }
+    state.label = function() {
+        return format_label(state.id)
+    }
+    state.secret = function() {
+        return secret_offset
+    }
+    return state
+}
+
+public const function reset_counter() {
+    total_created = 0
+}
+
+public local function double(x) {
+    return x * multiplier
+}

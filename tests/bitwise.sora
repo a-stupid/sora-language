@@ -1,0 +1,79 @@
+-- Tests: bitwise operators (&, |, ^, ~, <<, >>), !=, and ** (power)
+
+local function assert_syntax_error(code, label) {
+    local fn, err = loadstring(code)
+    assert(fn == nil, "Expected syntax error for: " .. (label or code))
+    assert(type(err) == "string")
+}
+
+-- 1. != (replaces ~=) and rejection of old ~=
+assert(1 != 2)
+assert(not (2 != 2))
+assert("a" != "b")
+assert_syntax_error("local x = 1 ~= 2", "removed Lua ~= operator")
+
+-- 2. ** power (right-associative, binds tighter than unary -)
+assert(2 ** 10 == 1024)
+assert(2 ** 3 ** 2 == 512)      -- 2 ** (3 ** 2) = 2 ** 9
+assert(-2 ** 2 == -4)           -- -(2 ** 2)
+local base, exp = 3, 4
+assert(base ** exp == 81)
+
+-- 3. Bitwise constant folding
+assert((0xFF & 0x0F) == 0x0F)
+assert((0xF0 | 0x0F) == 0xFF)
+assert((0xFF ^ 0x0F) == 0xF0)
+assert((1 << 0) == 1)
+assert((1 << 4) == 16)
+assert((1 << 31) == 2147483648)
+assert((0xFF >> 4) == 0x0F)
+assert(~0 == -1)
+assert(~5 == -6)
+
+-- 4. Runtime bitwise operations (prevent constant folding via locals)
+local a = 0xF0
+local b = 0x3C
+assert((a & b) == 0x30)
+assert((a | b) == 0xFC)
+assert((a ^ b) == 0xCC)
+assert((~a & 0xFF) == 0x0F)
+local sh = 3
+assert((1 << sh) == 8)
+assert((64 >> sh) == 8)
+
+-- 5. Bitwise flag manipulation & precedence (no extra parens needed)
+local READ  = 1 << 0
+local WRITE = 1 << 1
+local EXEC  = 1 << 2
+local mask = READ | WRITE | EXEC
+assert(mask == 7)
+assert(mask & WRITE == WRITE)
+assert(mask & WRITE != 0)
+mask = mask & ~WRITE
+assert(mask == (READ | EXEC))
+assert(mask & WRITE == 0)
+assert((mask ^ READ) == EXEC)
+
+-- 6. Bitwise metamethods (__band, __bor, __bxor, __shl, __shr, __bnot)
+local Bits = {}
+local mt = {
+    __band = function(x, y) { return Bits.new(x.v & y.v) },
+    __bor  = function(x, y) { return Bits.new(x.v | y.v) },
+    __bxor = function(x, y) { return Bits.new(x.v ^ y.v) },
+    __shl  = function(x, n) { return Bits.new(x.v << n) },
+    __shr  = function(x, n) { return Bits.new(x.v >> n) },
+    __bnot = function(x)    { return Bits.new(~x.v) },
+}
+function Bits.new(v) {
+    return setmetatable({ v = v }, mt)
+}
+local b1 = Bits.new(0x0A)
+local b2 = Bits.new(0x0C)
+assert((b1 & b2).v == 0x08)
+assert((b1 | b2).v == 0x0E)
+assert((b1 ^ b2).v == 0x06)
+assert((b1 << 2).v == 0x28)
+assert((b2 >> 1).v == 0x06)
+assert((~b1).v == ~0x0A)
+
+print("[PASS] bitwise.sora")

@@ -1,0 +1,184 @@
+-- Tests: match block statement (single/multi patterns, enums, wildcard, scoping, loops)
+
+enum State {
+    Idle,
+    Running,
+    Paused,
+    Stopped,
+}
+
+-- 1. Basic match on enum + wildcard + no fallthrough
+local function describe(s) {
+    local out = ""
+    match s {
+        State.Idle => {
+            out = "idle"
+        }
+        State.Running => {
+            out = "running"
+        }
+        State.Paused, State.Stopped => {
+            out = "inactive"
+        }
+        _ => {
+            out = "unknown"
+        }
+    }
+    return out
+}
+assert(describe(State.Idle) == "idle")
+assert(describe(State.Running) == "running")
+assert(describe(State.Paused) == "inactive")
+assert(describe(State.Stopped) == "inactive")
+assert(describe(999) == "unknown")
+
+-- 2. Subject expression is evaluated strictly once
+local evals = 0
+local function next_val() {
+    evals = evals + 1
+    return 3
+}
+local matched = 0
+match next_val() {
+    1 => { matched = 1 },
+    2, 3, 4 => { matched = 3 },
+    _ => { matched = -1 },
+}
+assert(evals == 1)
+assert(matched == 3)
+
+-- 3. No wildcard: unmatched value does nothing cleanly
+local untouched = "ok"
+match 42 {
+    1 => { untouched = "bad1" }
+    2 => { untouched = "bad2" }
+}
+assert(untouched == "ok")
+
+-- 4. Lexical scoping & upvalue closing inside match arms
+local outer = "outer"
+local getter
+match "hit" {
+    "hit" => {
+        local outer = "inner"
+        getter = function() { return outer }
+    }
+}
+assert(outer == "outer")
+assert(getter() == "inner")
+
+-- 5. break and continue inside match arms inside a loop
+local sum = 0
+for i = 1, 10 {
+    match i {
+        2, 4 => {
+            continue
+        }
+        6 => {
+            break
+        }
+        _ => {
+            sum = sum + i
+        }
+    }
+}
+assert(sum == 1 + 3 + 5)
+
+-- 6. Bitwise expressions in match subject and patterns
+enum Flag {
+    A = 1 << 0,
+    B = 1 << 1,
+    C = 1 << 2,
+}
+local flags = Flag.A | Flag.C
+local kind = ""
+match flags & (Flag.A | Flag.B | Flag.C) {
+    Flag.A => { kind = "only_a" }
+    Flag.A | Flag.C => { kind = "a_and_c" }
+    _ => { kind = "other" }
+}
+assert(kind == "a_and_c")
+
+-- 7. match expression: const data = match ... { ... }
+const label = match State.Running {
+    State.Idle => "idle",
+    State.Running => "running",
+    State.Paused, State.Stopped => "inactive",
+    _ => "unknown",
+}
+assert(label == "running")
+
+-- 8. match expression returning table literals
+local function get_config(env) {
+    return match env {
+        "prod" => { host = "api.prod", port = 443 },
+        "dev", "local" => { host = "localhost", port = 8080 },
+        _ => { host = "0.0.0.0", port = 80 },
+    }
+}
+const prod = get_config("prod")
+const dev = get_config("dev")
+const fallback = get_config("staging")
+assert(prod.host == "api.prod" and prod.port == 443)
+assert(dev.host == "localhost" and dev.port == 8080)
+assert(fallback.host == "0.0.0.0" and fallback.port == 80)
+
+-- 9. match expression without wildcard yields nil when unmatched
+const miss = match 99 {
+    1 => "one",
+    2 => "two",
+}
+assert(miss == nil)
+
+-- 10. match expression inside binary ops, function args, and nested match
+local function sum3(a, b, c) {
+    return a + b + c
+}
+const key = 2
+const total = sum3(
+    10,
+    match key {
+        1 => 100,
+        2, 3 => 20,
+        _ => 0,
+    },
+    5 + match key {
+        2 => 7,
+        _ => 1,
+    }
+)
+assert(total == 10 + 20 + (5 + 7))
+
+-- nested match expression
+local function pair_tag(a, b) {
+    return match a {
+        1 => match b {
+            10 => "1-10",
+            20 => "1-20",
+            _ => "1-other",
+        },
+        2 => "two",
+        _ => "other",
+    }
+}
+assert(pair_tag(1, 10) == "1-10")
+assert(pair_tag(1, 20) == "1-20")
+assert(pair_tag(1, 99) == "1-other")
+assert(pair_tag(2, 10) == "two")
+assert(pair_tag(9, 10) == "other")
+
+-- 11. match expression evaluates subject strictly once
+local expr_evals = 0
+local function get_code() {
+    expr_evals = expr_evals + 1
+    return 404
+}
+const status_text = "http:" .. match get_code() {
+    200 => "ok",
+    404, 410 => "gone",
+    _ => "err",
+}
+assert(expr_evals == 1)
+assert(status_text == "http:gone")
+
+print("[PASS] match.sora")
