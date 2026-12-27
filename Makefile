@@ -77,24 +77,33 @@ STDLIB_SRC = \
 	stdlib/debug_lib.c \
 	stdlib/package_lib.c
 
-SORA_CLI_SRC  = cli/main.c
-SORAC_CLI_SRC = cli/compiler_main.c cli/disasm.c
-AST_TEST_SRC  = tests/ast_test.c
+EMBED_SRC = \
+	embed/sora_embed.c
+
+SORA_CLI_SRC   = cli/main.c
+SORAC_CLI_SRC  = cli/compiler_main.c cli/disasm.c
+AST_TEST_SRC   = tests/ast_test.c
+EMBED_TEST_SRC = tests/embed_test.c
 
 # --- Object files ---
 
-COMMON_OBJ    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMMON_SRC))
-AST_OBJ       = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_SRC))
-ANALYSIS_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(ANALYSIS_SRC))
-COMPILER_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMPILER_SRC))
-VM_OBJ        = $(patsubst %.c,$(BUILD_DIR)/%.o,$(VM_SRC))
-STDLIB_OBJ    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(STDLIB_SRC))
-SORA_CLI_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORA_CLI_SRC))
-SORAC_CLI_OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORAC_CLI_SRC))
-AST_TEST_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_TEST_SRC))
+COMMON_OBJ     = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMMON_SRC))
+AST_OBJ        = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_SRC))
+ANALYSIS_OBJ   = $(patsubst %.c,$(BUILD_DIR)/%.o,$(ANALYSIS_SRC))
+COMPILER_OBJ   = $(patsubst %.c,$(BUILD_DIR)/%.o,$(COMPILER_SRC))
+VM_OBJ         = $(patsubst %.c,$(BUILD_DIR)/%.o,$(VM_SRC))
+STDLIB_OBJ     = $(patsubst %.c,$(BUILD_DIR)/%.o,$(STDLIB_SRC))
+EMBED_OBJ      = $(patsubst %.c,$(BUILD_DIR)/%.o,$(EMBED_SRC))
+SORA_CLI_OBJ   = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORA_CLI_SRC))
+SORAC_CLI_OBJ  = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SORAC_CLI_SRC))
+AST_TEST_OBJ   = $(patsubst %.c,$(BUILD_DIR)/%.o,$(AST_TEST_SRC))
+EMBED_TEST_OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(EMBED_TEST_SRC))
 
-ALL_OBJS = $(COMMON_OBJ) $(AST_OBJ) $(ANALYSIS_OBJ) $(COMPILER_OBJ) $(VM_OBJ) $(STDLIB_OBJ) \
-           $(SORA_CLI_OBJ) $(SORAC_CLI_OBJ) $(AST_TEST_OBJ)
+LIB_ALL_OBJS = $(COMMON_OBJ) $(AST_OBJ) $(ANALYSIS_OBJ) $(COMPILER_OBJ) \
+               $(VM_OBJ) $(STDLIB_OBJ) $(EMBED_OBJ)
+
+ALL_OBJS = $(LIB_ALL_OBJS) $(SORA_CLI_OBJ) $(SORAC_CLI_OBJ) \
+           $(AST_TEST_OBJ) $(EMBED_TEST_OBJ)
 ALL_DEPS = $(ALL_OBJS:.o=.d)
 
 # --- Libraries & executables ---
@@ -105,24 +114,30 @@ LIB_ANALYSIS = $(BUILD_DIR)/libsora_analysis.a
 LIB_COMPILER = $(BUILD_DIR)/libsora_compiler.a
 LIB_VM       = $(BUILD_DIR)/libsora_vm.a
 LIB_STDLIB   = $(BUILD_DIR)/libsora_stdlib.a
+LIB_SORA     = $(BUILD_DIR)/libsora.a
 
 CORE_LIBS = $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_ANALYSIS) $(LIB_AST) $(LIB_VM) $(LIB_COMMON)
 
-SORA_BIN     = $(BIN_DIR)/sora$(EXE)
-SORAC_BIN    = $(BIN_DIR)/sorac$(EXE)
-AST_TEST_BIN = $(BUILD_DIR)/ast_test$(EXE)
+SORA_BIN       = $(BIN_DIR)/sora$(EXE)
+SORAC_BIN      = $(BIN_DIR)/sorac$(EXE)
+AST_TEST_BIN   = $(BUILD_DIR)/ast_test$(EXE)
+EMBED_TEST_BIN = $(BUILD_DIR)/embed_test$(EXE)
 
 SORA_TESTS   = $(sort $(wildcard tests/*.sora))
 
 .PHONY: all clean test
 
-all: $(SORA_BIN) $(SORAC_BIN) $(LIB_AST) $(LIB_ANALYSIS)
+all: $(SORA_BIN) $(SORAC_BIN) $(LIB_SORA) $(LIB_AST) $(LIB_ANALYSIS)
 
 $(BUILD_DIR)/ast/%.o: ast/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(AST_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/analysis/%.o: analysis/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(AST_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/embed/%.o: embed/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(AST_CFLAGS) -c $< -o $@
 
@@ -164,6 +179,11 @@ $(LIB_STDLIB): $(STDLIB_OBJ)
 	$(AR) $(ARFLAGS) $@ $^
 	$(RANLIB) $@
 
+$(LIB_SORA): $(LIB_ALL_OBJS)
+	@mkdir -p $(dir $@)
+	$(AR) $(ARFLAGS) $@ $^
+	$(RANLIB) $@
+
 $(SORA_BIN): $(SORA_CLI_OBJ) $(LIB_STDLIB) $(LIB_VM) $(LIB_COMPILER) $(LIB_ANALYSIS) $(LIB_AST) $(LIB_COMMON)
 	@mkdir -p $(dir $@)
 	$(CC) -o $@ $(SORA_CLI_OBJ) $(CORE_LIBS) $(PLAT_LIBS)
@@ -176,8 +196,13 @@ $(AST_TEST_BIN): $(AST_TEST_OBJ) $(LIB_AST)
 	@mkdir -p $(dir $@)
 	$(CC) -o $@ $(AST_TEST_OBJ) $(LIB_AST)
 
-test: all $(AST_TEST_BIN)
+$(EMBED_TEST_BIN): $(EMBED_TEST_OBJ) $(LIB_SORA)
+	@mkdir -p $(dir $@)
+	$(CC) -o $@ $(EMBED_TEST_OBJ) $(LIB_SORA) $(PLAT_LIBS)
+
+test: all $(AST_TEST_BIN) $(EMBED_TEST_BIN)
 	$(AST_TEST_BIN)
+	$(EMBED_TEST_BIN)
 	@for t in $(SORA_TESTS); do \
 		$(SORA_BIN) $$t || exit 1; \
 	done

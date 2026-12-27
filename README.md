@@ -12,11 +12,12 @@ analysis/   Standalone Go-style gradual static type checker (libsora_analysis.a)
 compiler/   AST-to-bytecode compiler, codegen, and bytecode serializer (libsora_compiler.a)
 vm/         Virtual machine, execution engine, GC, objects, readonly tables, bytecode loader (libsora_vm.a)
 stdlib/     Standard libraries and auxlib (libsora_stdlib.a)
+embed/      Easy-to-use high-level C/C++ embedding API (embed/sora_embed.h -> build/libsora.a)
 cli/        Interpreter/REPL (bin/sora) and compiler/checker/disassembler/AST tool (bin/sorac)
-docs/       Language reference & Sora vs Lua 5.1.5 diff (docs/lua51_diff.md)
-tests/      Split test files by feature (ast_test.c, bitwise.sora, blocks.sora, compound.sora,
-            const.sora, enum.sora, functions.sora, keywords.sora, loops.sora, match.sora,
-            modules.sora, numbers.sora, types.sora, vm_gc.sora)
+docs/       Language reference (docs/lua51_diff.md) and C/C++ embedding guide (docs/embedding.md)
+tests/      Split test files by feature (ast_test.c, embed_test.c, bitwise.sora, blocks.sora,
+            compound.sora, const.sora, enum.sora, functions.sora, keywords.sora, loops.sora,
+            match.sora, modules.sora, numbers.sora, types.sora, vm_gc.sora)
 ```
 
 ## Language Features
